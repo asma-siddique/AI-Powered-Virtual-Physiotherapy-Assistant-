@@ -20,6 +20,10 @@ import 'features/consent/help_page.dart';
 import 'features/patient/exercise_plan_page.dart';
 import 'features/patient/patient_home_page.dart';
 import 'features/physio/flagged_sessions_page.dart';
+import 'features/admin/data_stores_page.dart';
+import 'features/chat/chat_pages.dart';
+import 'features/feedback/feedback_pages.dart';
+import 'features/physio/patient_detail_page.dart';
 import 'features/physio/plan_builder_page.dart';
 import 'features/progress/progress_pages.dart';
 import 'features/session/session_screen.dart';
@@ -93,9 +97,6 @@ final routerProvider = Provider<GoRouter>((ref) {
     pageBuilder: (context, state) => shellPage(state, child),
   );
 
-  GoRoute soon(String path, String title, String description) =>
-      page(path, ComingSoonPage(title: title, description: description));
-
   return GoRouter(
     initialLocation: '/',
     refreshListenable: refresh,
@@ -143,16 +144,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         page('/patient/plan', const ExercisePlanPage()),
         page('/patient/history', const SessionHistoryPage()),
         page('/patient/progress', const ProgressPage()),
-        soon(
-          '/patient/chat',
-          'Chat',
-          'You will be able to message your physiotherapist here.',
-        ),
-        soon(
-          '/patient/feedback',
-          'Feedback',
-          'You will be able to share feedback here.',
-        ),
+        page('/patient/chat', const PatientChatPage()),
+        page('/patient/feedback', const PatientFeedbackPage()),
         page('/patient/help', const PatientHelpPage()),
         page('/patient/security', const SecurityPage()),
       ]),
@@ -169,17 +162,25 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
         ),
+        GoRoute(
+          path: '/physio/patients/:id',
+          pageBuilder: (context, state) => shellPage(
+            state,
+            PatientDetailPage(patientId: state.pathParameters['id']!),
+          ),
+        ),
         page('/physio/flagged', const FlaggedSessionsPage()),
-        soon(
-          '/physio/chat',
-          'Chat',
-          'You will be able to message your patients here.',
+        GoRoute(
+          path: '/physio/chat',
+          // ?patient=<id> opens the conversation with that patient.
+          pageBuilder: (context, state) => shellPage(
+            state,
+            PhysioChatPage(
+              initialPatientId: state.uri.queryParameters['patient'],
+            ),
+          ),
         ),
-        soon(
-          '/physio/feedback',
-          'Patient Feedback',
-          'Feedback from your patients will appear here.',
-        ),
+        page('/physio/feedback', const StaffFeedbackPage(admin: false)),
         page('/physio/security', const SecurityPage()),
       ]),
       area(UserRole.admin, [
@@ -196,11 +197,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
         ),
         page('/admin/models', const ScoringModelsPage()),
-        soon(
-          '/admin/feedback',
-          'Patient Feedback',
-          'Feedback from all patients will appear here.',
-        ),
+        page('/admin/feedback', const StaffFeedbackPage(admin: true)),
+        page('/admin/data-stores', const DataStoresPage()),
         page('/admin/audit-log', const AdminAuditLogPage()),
         page('/admin/security', const SecurityPage()),
       ]),

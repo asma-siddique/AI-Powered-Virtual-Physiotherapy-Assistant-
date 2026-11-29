@@ -20,6 +20,9 @@ PATIENT_UNASSIGNED = "patient_unassigned"
 SESSION_FLAGGED = "session_flagged"
 SESSION_REMINDER = "session_reminder"
 SESSION_NOTE = "session_note"
+CHAT_MESSAGE = "chat_message"
+FEEDBACK_RECEIVED = "feedback_received"
+FEEDBACK_ANSWERED = "feedback_answered"
 
 _HOME = {Role.patient: "/patient", Role.physiotherapist: "/physio", Role.admin: "/admin"}
 

@@ -31,6 +31,11 @@ import 'package:physioai/features/session/precheck.dart';
 import 'package:physioai/features/session/repetitions.dart';
 import 'package:physioai/features/session/session_records.dart';
 import 'package:physioai/router.dart';
+import 'package:physioai/features/chat/chat_repository.dart';
+import 'package:physioai/features/feedback/feedback_repository.dart';
+import 'package:physioai/features/insights/insights_repository.dart';
+
+import 'staff_fakes.dart';
 
 SessionUser user(
   UserRole role,
@@ -1237,6 +1242,9 @@ Future<FakeAuthRepository> pumpApp(
   ScoringModelsRepository? models,
   TextFilePicker? picker,
   FakeVoiceCoach? voice,
+  FakeChatRepository? chat,
+  FakeFeedbackRepository? feedback,
+  FakeInsightsRepository? insights,
 }) async {
   tester.view.physicalSize = const Size(1400, 1100);
   tester.view.devicePixelRatio = 1;
@@ -1273,6 +1281,13 @@ Future<FakeAuthRepository> pumpApp(
         ),
         adminRepositoryProvider.overrideWithValue(
           admin ?? FakeAdminRepository(),
+        ),
+        chatRepositoryProvider.overrideWithValue(chat ?? FakeChatRepository()),
+        feedbackRepositoryProvider.overrideWithValue(
+          feedback ?? FakeFeedbackRepository(),
+        ),
+        insightsRepositoryProvider.overrideWithValue(
+          insights ?? FakeInsightsRepository(),
         ),
         if (saver != null) fileSaverProvider.overrideWithValue(saver),
         voiceCoachProvider.overrideWithValue(
