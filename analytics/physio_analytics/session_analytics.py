@@ -160,14 +160,20 @@ def read_sessions(spark: SparkSession, lake: str) -> DataFrame:
         *[F.coalesce(F.col(f"totals.{t}"), F.lit(0)).alias(t) for t in ("repetitions", *TIERS)],
         F.col("pain.before").alias("pain_before"),
         F.col("pain.after").alias("pain_after"),
-        "repetitions",
+        # The repetitions themselves; "repetitions" is already their count.
+        F.col("repetitions").alias("repetition_list"),
     ).dropDuplicates(["session_id"])
 
 
 def explode_repetitions(sessions: DataFrame) -> DataFrame:
     """One row per repetition, with its session's patient and exercise."""
     return sessions.select(
-        "session_id", "patient_id", "exercise_slug", "day", "started_at", F.explode("repetitions").alias("r")
+        "session_id",
+        "patient_id",
+        "exercise_slug",
+        "day",
+        "started_at",
+        F.explode("repetition_list").alias("r"),
     ).select(
         "session_id",
         "patient_id",
