@@ -25,6 +25,7 @@ from app import (
     scoring,
     severity,
 )
+from app.bigdata import hub
 from app.config import get_settings
 from app.exercise_schemas import ExerciseBrief
 from app.models import (
@@ -476,12 +477,14 @@ def start(
     now = clock.utcnow()
     # One session at a time: one left open (a closed tab, a lost connection) is
     # closed as abandoned rather than left running forever.
+    abandoned: list[uuid.UUID] = []
     for stale in db.execute(
         select(ExerciseSession)
         .where(ExerciseSession.patient_id == patient.id, ExerciseSession.status.in_(UNDER_WAY))
         .with_for_update()
     ).scalars():
         _close(db, stale, ABANDONED, patient)
+        abandoned.append(stale.id)
     db.flush()
 
     # A patient with a reference for this exercise is judged against it;
@@ -548,6 +551,10 @@ def start(
         ip=ip,
     )
     db.commit()
+    # Only now that PostgreSQL holds them are they copied to the other stores.
+    for stale_id in abandoned:
+        hub.session_ended(db, stale_id)
+    hub.session_started(db, session)
     return session
 
 
@@ -588,6 +595,7 @@ def end(db: Session, patient: Account, session_id: uuid.UUID, ip: str | None) ->
         ip=ip,
     )
     db.commit()
+    hub.session_ended(db, session.id)
     return session
 
 
@@ -798,6 +806,7 @@ def record_repetition(
             ip=ip,
         )
     db.commit()
+    hub.repetition_recorded(session.id, repetition, paused=session.status == PAUSED)
     return _repetition_out(session, repetition), False
 
 

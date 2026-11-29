@@ -1,0 +1,120 @@
+# The big-data stores PhysioAI copies its data to (docs/big-data.md), and the
+# PySpark job that turns the data lake into gold tables.
+#
+#   docker compose -f docker-compose.bigdata.yml up -d --wait     start the six stores
+#   docker compose -f docker-compose.bigdata.yml --profile jobs run --rm spark-analytics
+#   docker compose -f docker-compose.bigdata.yml down             stop (data is kept)
+#   docker compose -f docker-compose.bigdata.yml down -v          stop and delete the data
+#
+# Memory is kept small enough for an 8 GB laptop: about 3 GB with all six up,
+# plus 1-2 GB while the Spark job runs. Every password here is for local
+# development only and matches backend/.env.example.
+
+name: physioai-bigdata
+
+services:
+  # Object store: S3 API on :9000, web console on :9001.
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: physioai
+      MINIO_ROOT_PASSWORD: physioai-minio-secret
+    ports: ["9000:9000", "9001:9001"]
+    volumes: ["minio-data:/data"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Key-value store.
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports: ["6379:6379"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Column-family store. The slowest to start (about a minute).
+  cassandra:
+    image: cassandra:5.0
+    environment:
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+      CASSANDRA_CLUSTER_NAME: physioai
+      CASSANDRA_DC: datacenter1
+    ports: ["9042:9042"]
+    volumes: ["cassandra-data:/var/lib/cassandra"]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'DESCRIBE KEYSPACES' > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 40s
+
+  # Graph store: Bolt on :7687, browser on http://localhost:7474.
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/physioai-graph
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    ports: ["7474:7474", "7687:7687"]
+    volumes: ["neo4j-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p physioai-graph 'RETURN 1' > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  # Document store.
+  mongo:
+    image: mongo:7.0
+    command: mongod --wiredTigerCacheSizeGB 0.25
+    ports: ["27017:27017"]
+    volumes: ["mongo-data:/data/db"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Vector database: REST on :6333 (dashboard at http://localhost:6333/dashboard).
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports: ["6333:6333", "6334:6334"]
+    volumes: ["qdrant-data:/qdrant/storage"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The PySpark job (analytics/). Only runs when asked for: --profile jobs.
+  spark-analytics:
+    profiles: ["jobs"]
+    build: ./analytics
+    environment:
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY: physioai
+      S3_SECRET_KEY: physioai-minio-secret
+      LAKE: s3a://physioai-lake
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      minio: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+volumes:
+  minio-data:
+  redis-data:
+  cassandra-data:
+  neo4j-data:
+  mongo-data:
+  qdrant-data:

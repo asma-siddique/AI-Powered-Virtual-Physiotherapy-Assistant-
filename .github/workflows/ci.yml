@@ -66,6 +66,56 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
+  bigdata:
+    name: Big-data stores (real servers)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      # The same six servers a developer runs (docs/big-data.md); --wait
+      # returns once every health check passes, Cassandra last.
+      - name: Start MinIO, Redis, Cassandra, Neo4j, MongoDB and Qdrant
+        working-directory: .
+        run: docker compose -f docker-compose.bigdata.yml up -d --wait --wait-timeout 300
+      - run: pip install -r requirements-dev.txt
+      - name: The real CQL, Cypher, pipelines, S3 calls and vector search
+        env:
+          BIGDATA_INTEGRATION: "1"
+        run: pytest tests/test_bigdata_integration.py -v
+      - name: Server logs, if anything failed
+        if: failure()
+        working-directory: .
+        run: docker compose -f docker-compose.bigdata.yml logs --tail 100
+
+  analytics:
+    name: PySpark analytics (local Spark)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: analytics
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: analytics/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -v
+
   # US 9.1: what is merged to main, and has passed every check above, goes to
   # the demo environment by itself. Nothing is published until the team
   # switches this on: set the repository variable DEPLOY_DEMO to "true"

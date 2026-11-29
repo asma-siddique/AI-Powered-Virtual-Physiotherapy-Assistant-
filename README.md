@@ -10,6 +10,8 @@ Patients do the exercises their physiotherapist assigns while the app tracks the
 | API | FastAPI, SQLAlchemy, Alembic | `backend/` |
 | Database | PostgreSQL (Supabase when hosted) | `backend/migrations/` |
 | Correctness model (REHAB24-6) | Python, MediaPipe, PyTorch | `ml/` (see `ml/README.md`) |
+| Big-data stores | MinIO (S3), Redis, Cassandra, Neo4j, MongoDB, Qdrant | `backend/app/bigdata/`, `docker-compose.bigdata.yml` |
+| Batch analytics | PySpark | `analytics/` (see `analytics/README.md`) |
 
 ## What works today
 
@@ -167,6 +169,24 @@ Graceful degradation (user story 9.2):
 - Not done: the queue of unsent repetitions lives in the open page, so closing the tab while offline loses what was not yet sent. Feedback and the RED pause come from the server, so they arrive only once the connection is back. Load times on a real mobile connection and the 99% uptime target need the hosted demo, which does not exist yet.
 
 Not built yet: push notifications, chat and feedback, and a hosted demo environment.
+
+## Big data
+
+PostgreSQL stays the system of record. Once it has committed, each session
+is copied to six specialised stores. Each one answers what it is best at,
+through `/api/v1/physio/.../insights` endpoints:
+
+- **MinIO:** a data lake of raw session JSON, plus the PDF reports and model weights.
+- **Redis:** who is exercising right now, daily counters, and the results of the Spark job.
+- **Cassandra:** rep time series and the joint angles of each rep.
+- **Neo4j:** "patients with the same mistakes did well at…" recommendations.
+- **MongoDB:** each session as one nested document, with aggregation pipelines.
+- **Qdrant:** "reps that moved like this one".
+
+A PySpark job turns the lake into Parquet gold tables. The stores are off
+by default (`BIGDATA_ENABLED=false`), and a store that is down never affects
+a patient. See [docs/big-data.md](docs/big-data.md) for the design, how to
+run it with Docker, and a demo walkthrough.
 
 ## Run it locally
 

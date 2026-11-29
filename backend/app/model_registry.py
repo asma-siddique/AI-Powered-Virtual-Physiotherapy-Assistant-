@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit, classifier, clock, errors, scoring
+from app.bigdata import hub
 from app.model_schemas import (
     EvaluationIn,
     EvaluationOut,
@@ -199,6 +200,8 @@ def register(db: Session, admin: Account, sent: ModelRegistration, ip: str | Non
         ip=ip,
     )
     db.commit()
+    # The weights file also goes to the object store, addressed by its checksum.
+    hub.model_registered(version, sent.weights_sha256, weights)
     return row
 
 
