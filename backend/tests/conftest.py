@@ -55,6 +55,9 @@ PASSWORD = "Correct-Horse-9"
 SEEDED_EXERCISES: list[str] = []
 # Slug -> (camera view, instructions) of those exercises.
 SEEDED_VIEWS: dict[str, tuple[str, str]] = {}
+# Every column of those exercises as the migrations left them, so a test can
+# put the real five back after the tables are emptied between tests.
+SEEDED_TEMPLATES: list[dict] = []
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -72,6 +75,9 @@ def _schema() -> Iterator[None]:
         SEEDED_EXERCISES.extend(row[0] for row in rows)
         rows = conn.execute(text("SELECT slug, camera_view, instructions FROM exercise_templates"))
         SEEDED_VIEWS.update({row[0]: (row[1], row[2]) for row in rows})
+        SEEDED_TEMPLATES.extend(
+            dict(row) for row in conn.execute(text("SELECT * FROM exercise_templates")).mappings()
+        )
     yield
     engine.dispose()
     if _embedded_dir is not None:

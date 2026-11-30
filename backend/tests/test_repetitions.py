@@ -213,12 +213,19 @@ def test_the_app_cannot_send_a_verdict_of_its_own(arm, db):
         "started_ms": 0,
         "ended_ms": 2000,
         "measures": {"trunk_lean": 30, "elbow_bend": 0},
-        # Ignored: the server decides.
+        # Refused: the server decides, and a device sends measurements only.
         "tier": "ok",
         "session_status": "active",
     }
     response = arm.client.post(f"{SESSIONS}/{arm.session_id}/repetitions", json=body, headers=arm.headers)
 
+    assert response.status_code == 422
+    assert {"tier", "session_status"} <= {error["loc"][-1] for error in response.json()["detail"]}
+    assert stored(db) == []
+
+    # Without them, the same measurements get the server's own verdict.
+    del body["tier"], body["session_status"]
+    response = arm.client.post(f"{SESSIONS}/{arm.session_id}/repetitions", json=body, headers=arm.headers)
     assert response.status_code == 201
     assert (response.json()["tier"], response.json()["session_status"]) == ("red", "paused")
 
