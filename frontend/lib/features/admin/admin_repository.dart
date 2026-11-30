@@ -77,6 +77,8 @@ class AuditEntry {
     'auth.session_revoked' => 'Someone signed a device out of their account',
     'auth.refresh_token_reuse' =>
       'A session was ended after a reused refresh token',
+    'feedback.submitted' => 'A patient left feedback',
+    'feedback.responded' => 'A member of staff answered a patient\'s feedback',
     _ => action,
   };
 }

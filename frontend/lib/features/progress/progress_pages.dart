@@ -81,19 +81,11 @@ enum ProgressRange {
 }
 
 /// "Progress": the form-score trend of one exercise over a chosen range.
-class ProgressPage extends ConsumerStatefulWidget {
+class ProgressPage extends ConsumerWidget {
   const ProgressPage({super.key});
 
   @override
-  ConsumerState<ProgressPage> createState() => _ProgressPageState();
-}
-
-class _ProgressPageState extends ConsumerState<ProgressPage> {
-  String? _exerciseId;
-  ProgressRange _range = ProgressRange.quarter;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final sessions = ref.watch(patientSessionsProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -114,13 +106,36 @@ class _ProgressPageState extends ConsumerState<ProgressPage> {
                         'finished a session.',
                   ),
                 )
-              : _progress(sessions),
+              : ProgressView(
+                  sessions: sessions,
+                  onOpen: (session) => _open(context, ref, session),
+                ),
         ),
       ],
     );
   }
+}
 
-  Widget _progress(List<SessionBrief> sessions) {
+/// The form-score trend of one exercise over a chosen range, with the
+/// sessions behind it: the patient's Progress page, and a patient's page for
+/// their physiotherapist. [sessions] newest first, as the API lists them.
+class ProgressView extends StatefulWidget {
+  const ProgressView({super.key, required this.sessions, required this.onOpen});
+
+  final List<SessionBrief> sessions;
+  final void Function(SessionBrief session) onOpen;
+
+  @override
+  State<ProgressView> createState() => _ProgressViewState();
+}
+
+class _ProgressViewState extends State<ProgressView> {
+  String? _exerciseId;
+  ProgressRange _range = ProgressRange.quarter;
+
+  @override
+  Widget build(BuildContext context) {
+    final sessions = widget.sessions;
     final text = Theme.of(context).textTheme;
     // Exercises in the order last performed.
     final exercises = {
@@ -273,7 +288,7 @@ class _ProgressPageState extends ConsumerState<ProgressPage> {
                 ),
                 child: SessionCard(
                   session: session,
-                  onOpen: () => _open(context, ref, session),
+                  onOpen: () => widget.onOpen(session),
                 ),
               ),
             ),

@@ -551,3 +551,58 @@ class ModelPromotion(Base):
     reason: Mapped[str] = mapped_column(String(300))
     decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Message(Base):
+    """One chat message between a patient and the physiotherapist they are
+    assigned to. A conversation is the pair (patient, physiotherapist): after
+    a reassignment the patient keeps their earlier conversation, and the new
+    physiotherapist starts a new one rather than reading the old one."""
+
+    __tablename__ = "messages"
+    __table_args__ = (
+        CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="ck_messages_body_length"),
+        Index("ix_messages_conversation", "patient_id", "physiotherapist_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    physiotherapist_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    # Either of the two above.
+    sender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When the other person opened the conversation after it arrived.
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Feedback(Base):
+    """Something a patient wants to say about the app, their exercises or one
+    of their sessions. Read by the physiotherapist the patient had when they
+    wrote it and by admins, who can reply and mark it resolved. Kept for
+    good: there is no way to delete it."""
+
+    __tablename__ = "feedback"
+    __table_args__ = (
+        CheckConstraint("category IN ('app', 'exercises', 'session', 'other')", name="ck_feedback_category"),
+        CheckConstraint("status IN ('open', 'resolved')", name="ck_feedback_status"),
+        CheckConstraint("rating IS NULL OR rating BETWEEN 1 AND 5", name="ck_feedback_rating"),
+        CheckConstraint("char_length(message) BETWEEN 1 AND 2000", name="ck_feedback_message_length"),
+        Index("ix_feedback_patient", "patient_id", "created_at"),
+        Index("ix_feedback_physiotherapist", "physiotherapist_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    # The patient's physiotherapist when it was written, if they had one.
+    physiotherapist_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    category: Mapped[str] = mapped_column(String(20))
+    rating: Mapped[int | None] = mapped_column(SmallInteger)
+    message: Mapped[str] = mapped_column(Text)
+    # The session it is about, when the category is "session".
+    session_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("exercise_sessions.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default="open", server_default="open")
+    response: Mapped[str | None] = mapped_column(Text)
+    responded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

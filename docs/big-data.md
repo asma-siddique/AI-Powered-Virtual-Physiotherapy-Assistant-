@@ -147,6 +147,11 @@ else's patient, session or repetition the answer is 404.
 | `GET /api/v1/physio/repetitions/{id}/similar` | Qdrant |
 | `GET /api/v1/physio/patients/{id}/reports/archive` | MinIO (five-minute download links) |
 
+In the app, a physiotherapist sees the analytics, breakdown, recommendations
+and report archive on a patient's page (Patients > a name > **Insights**),
+and an admin sees the status under **Data Stores**. With the stores switched
+off, both say so and the rest of the app is unaffected.
+
 ## The PySpark job
 
 See [analytics/README.md](../analytics/README.md). It reads

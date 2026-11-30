@@ -168,7 +168,29 @@ Graceful degradation (user story 9.2):
 - **Performance budget:** each request the Home, My Plan and live-session screens make must be answered within 300 ms, and ending a session with its summary within 3 seconds. `tests/test_performance.py` measures this inside the API for a patient with 30 past sessions.
 - Not done: the queue of unsent repetitions lives in the open page, so closing the tab while offline loses what was not yet sent. Feedback and the RED pause come from the server, so they arrive only once the connection is back. Load times on a real mobile connection and the 99% uptime target need the hosted demo, which does not exist yet.
 
-Not built yet: push notifications, chat and feedback, and a hosted demo environment.
+Chat between a patient and their physiotherapist:
+
+- **Chat** for patients (one conversation, with their physiotherapist) and for physiotherapists (every patient assigned to them, the latest conversation first, with an unread count; `?patient=<id>` opens one). An open conversation checks for new messages every 10 seconds and marks what the other person sent as read; a sent message shows "Read" once it has been opened.
+- **Who can read it.** Only the two people in the conversation, and the physiotherapist only while the patient is assigned to them. Admins cannot read chats. The database enforces the same with a row-level security policy (migration 0018), and messages cannot be deleted. After a reassignment the earlier conversation is kept and the new physiotherapist starts a new one.
+- **Notifications.** The other person gets one notification ("New message from ...") per burst of messages, not one per message, and it never contains what was written. Nothing about chat goes into the audit log. A patient with no physiotherapist sees why they cannot write.
+- Limits: a message is 1 to 2000 characters; a conversation shows its latest 200 messages; there are no attachments; it is not for emergencies, and the page says so.
+
+Patient feedback (patients, physiotherapists and admins):
+
+- **Feedback** for patients: choose what it is about (the app, my exercises, a session, something else), an optional 1 to 5 star rating and a message, and read every answer under "What you have sent". Feedback about a session must name one of the patient's own sessions.
+- **Patient Feedback** for physiotherapists (their own patients) and admins (every patient): Open, Resolved and All, and **Answer**, which writes or replaces the answer and marks it resolved unless unticked. The patient is notified when it is answered; the physiotherapist when new feedback arrives.
+- Read by the patient who wrote it, the physiotherapist they had when they wrote it (while still assigned) and admins. Only patients can add feedback, only staff can answer it, nobody can delete it (row-level security, migration 0018). The audit log records `feedback.submitted` (category and rating only) and `feedback.responded`, never the words.
+
+A patient's own page for their physiotherapist:
+
+- On **Patients**, a patient's name opens their page (`/physio/patients/<id>`): contact, since when, and **Message**, **Plan**, **Reference** and **Report**.
+- **Progress** is the same form-score trend the patient sees, **Sessions** lists every finished session (each opens in full), and **Insights** shows what the big-data stores worked out: the last 30 days from the PySpark job (Redis), the most frequent corrections in 90 days (MongoDB), exercises to consider (Neo4j) and exported reports (MinIO). With the stores switched off, each insight says so plainly and the rest of the page works as usual.
+
+**Data Stores** for admins (`/admin/data-stores`): whether each of the six stores answers, what it holds, writes since the API started, the last error, and today's counters from Redis; with `BIGDATA_ENABLED=false` it explains how to switch them on.
+
+See [docs/screens.md](docs/screens.md) for every screen of every role and what is still left to build.
+
+Not built yet: push notifications, a notification preferences screen, and a hosted demo environment.
 
 ## Big data
 

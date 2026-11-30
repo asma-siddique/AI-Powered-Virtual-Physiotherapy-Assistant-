@@ -50,6 +50,7 @@ const navigationByRole = <UserRole, List<NavItem>>{
     ),
     NavItem('Scoring Models', Icons.model_training_rounded, '/admin/models'),
     NavItem('Patient Feedback', Icons.rate_review_outlined, '/admin/feedback'),
+    NavItem('Data Stores', Icons.storage_rounded, '/admin/data-stores'),
     NavItem('Audit Log', Icons.history_rounded, '/admin/audit-log'),
   ],
 };
