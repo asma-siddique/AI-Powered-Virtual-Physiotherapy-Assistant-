@@ -114,6 +114,8 @@ def requirements(db: Session, patient: Account, item_id: uuid.UUID) -> PrecheckR
         camera_view=template.camera_view,
         front_min_ratio=pose.FRONT_MIN_RATIO,
         side_max_ratio=pose.SIDE_MAX_RATIO,
+        min_trunk_size=pose.MIN_TRUNK_SIZE,
+        max_centre_offset=pose.max_centre_offset(template.slug),
     )
 
 
@@ -463,6 +465,9 @@ def start(
         held_ms=evidence.held_ms,
         view=template.camera_view,
         shoulder_ratio=evidence.shoulder_ratio,
+        trunk_size=evidence.trunk_size,
+        centre_offset=evidence.centre_offset,
+        exercise_slug=template.slug,
     )
     if problems:
         # No session row is written, so nothing can ever be scored against a

@@ -434,6 +434,78 @@ def test_an_exercise_done_facing_the_camera_is_refused_side_on(client, db, case,
         assert response.status_code == 201, response.text
 
 
+# --- How big and how central the body is (SCRUM-310) ----------------------------
+
+
+@pytest.mark.parametrize(
+    ("trunk", "problems"),
+    [
+        (0.23, []),  # about 3 m from a laptop camera
+        (pose.MIN_TRUNK_SIZE, []),
+        (0.14, ["too_far"]),  # about 5 m: angles too noisy to trust
+        (None, []),  # an app that does not send it is not refused for that
+    ],
+)
+def test_a_patient_too_far_from_the_camera_is_asked_to_come_closer(db, case, trunk, problems):
+    response = case.start(good_setup(trunk_size=trunk))
+
+    if problems:
+        assert response.status_code == 422
+        assert response.json()["detail"]["problems"] == problems
+        assert sessions(db) == []
+    else:
+        assert response.status_code == 201, response.text
+
+
+@pytest.mark.parametrize(
+    ("exercise", "offset", "problems"),
+    [
+        ("Squats", 0.03, []),
+        ("Squats", 0.10, ["off_centre"]),  # a squat filmed at a slant shows false knee valgus
+        ("Arm Abduction", 0.10, []),  # the same slant barely changes an arm's angle
+        ("Arm Abduction", 0.20, ["off_centre"]),
+    ],
+)
+def test_a_patient_off_to_one_side_is_asked_to_move_to_the_middle(
+    client, make, db, exercise, offset, problems
+):
+    case = Case(client, make, exercise=exercise)
+    required = case.requirements().json()
+    expected = pose.CENTRE_OFFSET_BY_EXERCISE.get(exercise.lower(), pose.MAX_CENTRE_OFFSET)
+    assert required["max_centre_offset"] == expected
+    assert required["min_trunk_size"] == pose.MIN_TRUNK_SIZE
+    landmarks = dict.fromkeys(required["required_landmarks"], 0.93)
+
+    response = case.start(good_setup(visibility=landmarks, centre_offset=offset))
+
+    if problems:
+        assert response.status_code == 422
+        assert response.json()["detail"]["problems"] == problems
+        assert sessions(db) == []
+    else:
+        assert response.status_code == 201, response.text
+
+
+def test_the_unreliable_setups_of_the_camera_study_do_not_pass():
+    """The setups docs/camera-setup-study.md found unreliable are the ones
+    the check refuses."""
+    from app import camera_study as study
+
+    # The check is made standing, before the first repetition.
+    standing = next(e for e in study.EXERCISES if e.slug == "arm-abduction")
+
+    def at(setup):
+        return study.study(standing, setup)[0]
+
+    assert at(study.Setup(distance=3.0)).trunk >= pose.MIN_TRUNK_SIZE  # a usual setup passes
+    assert at(study.Setup(distance=4.0)).trunk < pose.MIN_TRUNK_SIZE  # 4 m: too far
+    assert at(study.Setup(distance=5.0)).trunk < pose.MIN_TRUNK_SIZE
+    # 0.5 m aside at 3 m: fine for an arm, refused for a squat.
+    aside = at(study.Setup(off_centre=0.5)).centre_offset
+    assert pose.max_centre_offset("squats") < aside <= pose.max_centre_offset("arm-abduction")
+    assert at(study.Setup(off_centre=1.0)).centre_offset > pose.max_centre_offset("arm-abduction")
+
+
 def side_on(case, make):
     """The patient's plan holds one exercise done side-on to the camera."""
     lunge = make.exercise("Leg Lunge", camera_view="side")
