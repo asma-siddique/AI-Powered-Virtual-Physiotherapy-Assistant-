@@ -86,6 +86,19 @@ Then, signed in to the app as an admin, under **Scoring Models**:
 
 Every evaluation and every decision is kept for good; the database refuses to change or delete them. A session keeps the model it started with, and each session and repetition stores the version that judged it.
 
+The whole retraining procedure, in order, with what to check and record at each step and a dry run, is in [RETRAINING.md](RETRAINING.md). After a promotion, **Accuracy by exercise** on the same page shows the production model's latest held-out result exercise by exercise, worst first, against the 85% target, with its false alarms (correct repetitions called incorrect) and misses.
+
+### Where the classifier runs (SCRUM-192)
+
+**In the API, with NumPy only** (`backend/app/classifier.py`), not on the device. The reasons:
+
+- **One answer for every device.** A web browser, an Android phone and an iPhone would each need their own runtime (TensorFlow Lite, ONNX Runtime Web), and each could answer slightly differently. In the API there is one implementation, held to PyTorch's own answers by `rehab.export`.
+- **The server already decides.** The severity tier, the safety pause and the score are all decided by the server so that a stored record stands behind everything the patient is shown. The classifier is part of that same decision.
+- **Promotion and rollback without an app release.** The weights live in the database; a model is changed by an admin, not by shipping a new app.
+- **It is cheap.** On a network the size of the one in production (hidden 64, kernel 5, 17 channels, 32 steps, five exercises), judging one repetition of 90 frames takes a **median 1.2 ms, 95th percentile 2.2 ms**, measured by `backend/tests/test_classifier_speed.py` (`pytest -s tests/test_classifier_speed.py`; Windows laptop, Python 3.11, 29 Nov 2026). That is under 1% of the 300 ms the user stories give for feedback on a repetition. Loading the weights (162 KB) takes about 2 ms, once per API process.
+
+The cost is that the frames of each repetition (angles only, never a picture) travel to the API, which the app already does. The test fails if the median goes above 20 ms.
+
 What the model does and does not decide once promoted: the session's **form score** becomes the share of repetitions it judged correct. The **RED / AMBER / INFO tiers and the safety pause stay with the thresholds**; a model never pauses or fails to pause a session. An exercise the model was not trained on, or a repetition the app sent no frames for, is scored by the rule, and the stored version says so.
 
 ## Results so far

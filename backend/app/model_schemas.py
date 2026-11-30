@@ -30,6 +30,20 @@ class EvaluationIn(BaseModel):
     metrics: dict[str, Any]
 
 
+class ExerciseAgreement(BaseModel):
+    """How a model did on one exercise of a held-out set (SCRUM-272)."""
+
+    exercise: str
+    repetitions: int
+    agreement: float
+    balanced_accuracy: float | None
+    # Correct repetitions the model called incorrect: a patient told off
+    # for nothing.
+    false_alarms: int | None
+    # Incorrect repetitions the model called correct: a mistake it missed.
+    missed: int | None
+
+
 class EvaluationOut(BaseModel):
     id: uuid.UUID
     eval_set: str
@@ -41,6 +55,8 @@ class EvaluationOut(BaseModel):
     source: str
     created_at: datetime
     recorded_by: PersonRef | None
+    # Per exercise, worst first, when the evaluation recorded it.
+    by_exercise: list[ExerciseAgreement] = []
 
 
 class ModelOut(BaseModel):
