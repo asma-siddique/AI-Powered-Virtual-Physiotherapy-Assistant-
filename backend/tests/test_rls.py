@@ -38,6 +38,8 @@ PROTECTED = {
     "exercise_plans",
     "exercise_references",
     "exercise_sessions",
+    "feedback",
+    "messages",
     "notifications",
     "patient_assignments",
     "plan_exercises",

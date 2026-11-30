@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Request, Response, status
 
 from app import audit, clock, errors, plan_service, reference_service, report, review_service, session_service
+from app.bigdata import hub
 from app.deps import DbSession, PhysioUser, client_ip
 from app.session_schemas import (
     ClinicianNoteIn,
@@ -145,6 +146,8 @@ def export_patient_report(
         ip=client_ip(request),
     )
     db.commit()
+    # The PDF as it was handed out is archived in the object store.
+    hub.report_exported(patient.id, now, document, physio_id=physio.id, since=start, until=end)
     return Response(
         content=document,
         media_type="application/pdf",

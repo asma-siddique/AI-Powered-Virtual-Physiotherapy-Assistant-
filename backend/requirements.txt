@@ -8,3 +8,11 @@ pyjwt>=2.9
 argon2-cffi>=23.1
 email-validator>=2.2
 numpy>=2.0
+# The big-data stores (app/bigdata, docs/big-data.md). Only used when
+# BIGDATA_ENABLED=true; each is imported the first time its store is.
+boto3>=1.34
+redis>=5.0
+cassandra-driver>=3.29
+neo4j>=5.20
+pymongo>=4.7
+qdrant-client>=1.10

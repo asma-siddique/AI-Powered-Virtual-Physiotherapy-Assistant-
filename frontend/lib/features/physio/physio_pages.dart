@@ -248,12 +248,16 @@ class _InviteRow extends StatelessWidget {
 class _PatientRow extends StatelessWidget {
   const _PatientRow({
     required this.patient,
+    this.onOpen,
     this.onPlan,
     this.onReport,
     this.onReference,
   });
 
   final PatientSummary patient;
+
+  /// Opens the patient's own page; the name becomes a link when set.
+  final VoidCallback? onOpen;
 
   /// Opens the patient's own references; shown as a button when set.
   final VoidCallback? onReference;
@@ -291,13 +295,18 @@ class _PatientRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    patient.fullName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+                  InkWell(
+                    key: Key('open-patient-${patient.id}'),
+                    onTap: onOpen,
+                    child: Text(
+                      patient.fullName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: onOpen == null ? null : AppColors.primary,
+                      ),
                     ),
                   ),
                   Text(
@@ -384,6 +393,7 @@ class PhysioPatientsPage extends ConsumerWidget {
               for (final patient in patients)
                 _PatientRow(
                   patient: patient,
+                  onOpen: () => context.go('/physio/patients/${patient.id}'),
                   onPlan: () =>
                       context.go('/physio/plan-builder?patient=${patient.id}'),
                   onReport: () => showDialog<void>(
