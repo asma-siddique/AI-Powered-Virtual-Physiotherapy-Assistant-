@@ -38,6 +38,10 @@ class PrecheckRequirements(BaseModel):
     camera_view: str = "front"
     front_min_ratio: float
     side_max_ratio: float
+    # The trunk's least length as a share of the picture's height, and how far
+    # the middle of the hips may be from the middle of the picture.
+    min_trunk_size: float = 0.0
+    max_centre_offset: float = 1.0
 
 
 class PrecheckEvidence(BaseModel):
@@ -55,6 +59,12 @@ class PrecheckEvidence(BaseModel):
     # Shoulder width against trunk height during the hold: the least seen
     # when the exercise faces the camera, the most seen when it is side-on.
     shoulder_ratio: float | None = Field(default=None, ge=0, le=10)
+    # The shortest the trunk (shoulders to hips) was during the hold, as a
+    # share of the picture's height: how close the patient stands.
+    trunk_size: float | None = Field(default=None, ge=0, le=5)
+    # The furthest the middle of the hips was from the middle of the picture
+    # during the hold, as a share of its width.
+    centre_offset: float | None = Field(default=None, ge=0, le=1)
 
     @field_validator("visibility")
     @classmethod
