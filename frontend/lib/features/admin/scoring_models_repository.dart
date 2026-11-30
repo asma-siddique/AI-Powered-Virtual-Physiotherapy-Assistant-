@@ -5,6 +5,40 @@ import '../../core/api/api_client.dart';
 String? _name(Object? person) =>
     (person as Map<String, dynamic>?)?['full_name'] as String?;
 
+/// How a model did on one exercise of a held-out set (SCRUM-272).
+class ExerciseAgreement {
+  const ExerciseAgreement({
+    required this.exercise,
+    required this.repetitions,
+    required this.agreement,
+    this.balancedAccuracy,
+    this.falseAlarms,
+    this.missed,
+  });
+
+  factory ExerciseAgreement.fromJson(Map<String, dynamic> json) =>
+      ExerciseAgreement(
+        exercise: json['exercise'] as String,
+        repetitions: json['repetitions'] as int,
+        agreement: (json['agreement'] as num).toDouble(),
+        balancedAccuracy: (json['balanced_accuracy'] as num?)?.toDouble(),
+        falseAlarms: json['false_alarms'] as int?,
+        missed: json['missed'] as int?,
+      );
+
+  /// The exercise's slug, e.g. "arm-abduction".
+  final String exercise;
+  final int repetitions;
+  final double agreement;
+  final double? balancedAccuracy;
+
+  /// Correct repetitions the model called incorrect.
+  final int? falseAlarms;
+
+  /// Incorrect repetitions the model called correct.
+  final int? missed;
+}
+
 /// One model scored against one held-out set. Kept for good by the server.
 class ModelEvaluation {
   const ModelEvaluation({
@@ -16,6 +50,7 @@ class ModelEvaluation {
     required this.source,
     required this.createdAt,
     this.recordedBy,
+    this.byExercise = const [],
   });
 
   factory ModelEvaluation.fromJson(Map<String, dynamic> json) =>
@@ -28,6 +63,10 @@ class ModelEvaluation {
         source: json['source'] as String,
         createdAt: DateTime.parse(json['created_at'] as String),
         recordedBy: _name(json['recorded_by']),
+        byExercise: [
+          for (final item in json['by_exercise'] as List<dynamic>? ?? const [])
+            ExerciseAgreement.fromJson(item as Map<String, dynamic>),
+        ],
       );
 
   final String id;
@@ -44,6 +83,9 @@ class ModelEvaluation {
   final String source;
   final DateTime createdAt;
   final String? recordedBy;
+
+  /// Per exercise, worst agreement first; empty when not recorded.
+  final List<ExerciseAgreement> byExercise;
 }
 
 /// Something that can score a session: the rule or a trained classifier.

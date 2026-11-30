@@ -174,6 +174,68 @@ String productionShown(WidgetTester tester) =>
     tester.widget<Text>(find.byKey(const Key('production-version'))).data!;
 
 void main() {
+  testWidgets('the production model is reported exercise by exercise', (
+    tester,
+  ) async {
+    final production = ScoringModel(
+      version: cnn,
+      kind: 'classifier',
+      status: 'production',
+      registeredAt: DateTime(2026, 10, 11),
+      targetAgreement: 0.85,
+      evaluations: [
+        ModelEvaluation(
+          id: 'e-1',
+          evalSet: heldOut,
+          agreement: 0.65,
+          repetitions: 366,
+          source: 'training_record',
+          createdAt: DateTime(2026, 11, 12),
+          byExercise: const [
+            ExerciseAgreement(
+              exercise: 'arm-abduction',
+              repetitions: 82,
+              agreement: 0.488,
+              balancedAccuracy: 0.493,
+              falseAlarms: 11,
+              missed: 31,
+            ),
+            ExerciseAgreement(
+              exercise: 'leg-abduction',
+              repetitions: 84,
+              agreement: 0.9,
+            ),
+          ],
+        ),
+      ],
+    );
+    await openModels(
+      tester,
+      models: FakeScoringModelsRepository([
+        rule(status: 'retired'),
+        production,
+      ]),
+    );
+
+    expect(find.byKey(const Key('exercise-report')), findsOneWidget);
+    expect(find.text('Arm abduction'), findsOneWidget);
+    expect(find.text('48.8%'), findsOneWidget);
+    expect(find.text('31'), findsOneWidget); // repetitions it missed
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('exercise-report-verdict')))
+          .data,
+      contains('1 of 2 exercises are below it.'),
+    );
+  });
+
+  testWidgets('without per-exercise results there is no report', (
+    tester,
+  ) async {
+    await openModels(tester);
+    expect(find.byKey(const Key('exercise-report')), findsNothing);
+  });
+
   testWidgets('the rule scores sessions until something is promoted', (
     tester,
   ) async {

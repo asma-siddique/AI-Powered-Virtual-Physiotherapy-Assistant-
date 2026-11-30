@@ -31,6 +31,7 @@ from app.bigdata import hub
 from app.model_schemas import (
     EvaluationIn,
     EvaluationOut,
+    ExerciseAgreement,
     ModelOut,
     ModelRegistration,
     PromotionOut,
@@ -396,6 +397,37 @@ def _people(db: Session, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, PersonRe
     }
 
 
+def by_exercise(metrics: dict[str, Any] | None) -> list[ExerciseAgreement]:
+    """The per-exercise results `rehab.evaluate` records under
+    "by_exercise", worst agreement first. Anything malformed is left out
+    rather than guessed, since an uploaded evaluation is only data."""
+    found = (metrics or {}).get("by_exercise")
+    if not isinstance(found, dict):
+        return []
+    rows = []
+    for exercise, result in found.items():
+        if not isinstance(result, dict):
+            continue
+        try:
+            confusion = result.get("confusion") or {}
+            balanced = result.get("balanced_accuracy")
+            false_alarms = confusion.get("correct_called_incorrect")
+            missed = confusion.get("incorrect_called_correct")
+            rows.append(
+                ExerciseAgreement(
+                    exercise=str(exercise),
+                    repetitions=int(result["repetitions"]),
+                    agreement=float(result["agreement"]),
+                    balanced_accuracy=float(balanced) if balanced is not None else None,
+                    false_alarms=int(false_alarms) if false_alarms is not None else None,
+                    missed=int(missed) if missed is not None else None,
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(rows, key=lambda row: (row.agreement, row.exercise))
+
+
 def overview(db: Session) -> RegistryOut:
     models = list(db.execute(select(ScoringModel).order_by(ScoringModel.registered_at.desc())).scalars())
     evaluations = list(
@@ -420,6 +452,7 @@ def overview(db: Session) -> RegistryOut:
             source=e.source,
             created_at=e.created_at,
             recorded_by=people.get(e.recorded_by),
+            by_exercise=by_exercise(e.metrics),
         )
 
     def decision_out(d: ModelPromotion) -> PromotionOut:
