@@ -24,6 +24,8 @@ Why these choices:
 
 REHAB24-6 is [CC BY-NC 4.0](https://zenodo.org/records/13305826): academic, non-commercial use only, citing Černek, Sedmidubsky and Budikova, "REHAB24-6: Physical Therapy Dataset for Analyzing Pose Estimation Methods", SISAP 2024. The dataset, the landmarks and the trained weights stay out of the repository (`ml/.gitignore`).
 
+**Changes we made to it** (as the licence asks us to say): the videos were re-tracked with MediaPipe Pose Landmarker instead of using the dataset's own skeletons; repetitions were measured with PhysioAI's own joint-angle features; the subjects were split into training, validation and test sets of our own. The files derived from it that are in this repository (`splits/`, `evaluations/`, `model_records/`, and the thresholds learned in `backend/migrations/versions/0017_learned_thresholds.py`) are shared under the same terms: credit as above, non-commercial use only. The full licence check, with the conditions we could not confirm ourselves, is in [docs/data-minimization-and-licence.md](../docs/data-minimization-and-licence.md).
+
 ## Setup (once)
 
 From the repository root, in PowerShell:

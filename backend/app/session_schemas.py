@@ -3,11 +3,16 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app import pose
 from app.exercise_schemas import ExerciseBrief, SeverityCheck
 from app.schemas import PersonRef
+
+# What a patient's device sends during a session is measurements only (US 8.2,
+# SCRUM-303). A field the API does not know, such as a picture, is refused
+# rather than silently dropped, so nothing can ever be sent "just in case".
+MEASUREMENTS_ONLY = ConfigDict(extra="forbid")
 
 # Longest session the app will describe a repetition in: six hours.
 MAX_SESSION_MS = 6 * 60 * 60 * 1000
@@ -39,6 +44,8 @@ class PrecheckEvidence(BaseModel):
     """What the app measured while the setup held steady. The server judges it
     against the same thresholds; there is no "passed" flag to send."""
 
+    model_config = MEASUREMENTS_ONLY
+
     # Average brightness of the picture, 0 (black) to 1 (white).
     brightness: float = Field(ge=0, le=1)
     # Landmark name to the lowest visibility seen during the hold, 0 to 1.
@@ -61,6 +68,8 @@ class PrecheckEvidence(BaseModel):
 
 
 class SessionStart(BaseModel):
+    model_config = MEASUREMENTS_ONLY
+
     plan_exercise_id: uuid.UUID
     precheck: PrecheckEvidence
 
@@ -112,6 +121,8 @@ class SeriesSpec(BaseModel):
 class RepetitionIn(BaseModel):
     """One repetition the app counted. It carries measurements only: the
     server decides how serious they are."""
+
+    model_config = MEASUREMENTS_ONLY
 
     # Made by the app once per repetition, so a retry stores nothing new.
     client_key: uuid.UUID
@@ -234,6 +245,8 @@ class SessionBrief(BaseModel):
 class PainIn(BaseModel):
     """An optional pain rating around a session (US 5.3). Either part may be
     left out; nothing here is ever required to start or end a session."""
+
+    model_config = MEASUREMENTS_ONLY
 
     # before | after
     moment: Literal["before", "after"]
