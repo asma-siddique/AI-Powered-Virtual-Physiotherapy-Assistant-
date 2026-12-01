@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     database_url: str | None = None
 
     jwt_secret: str | None = None
+    # Applying to join as a physiotherapist is open to anyone and each
+    # application notifies every admin, so it is limited: per address, and
+    # across the whole site, in any hour (app.throttle).
+    apply_limit_per_ip_per_hour: int = Field(default=3, ge=1)
+    apply_limit_per_hour: int = Field(default=30, ge=1)
 
     @field_validator("database_url", "jwt_secret", mode="before")
     @classmethod

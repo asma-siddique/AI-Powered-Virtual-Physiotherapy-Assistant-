@@ -37,7 +37,7 @@ User and role management for admins (user stories 7.3 and 1.3):
 
 Physiotherapist onboarding (panel suggestion; migration 0019):
 
-- A physiotherapist applies from their sign-in screen (**Apply to join**) with their registration number from the Allied Health Professionals Council (AHPC). The account is made at once but stays **pending**.
+- A physiotherapist applies from their sign-in screen (**Apply to join**) with their registration number from the Allied Health Professionals Council (AHPC). The account is made at once but stays **pending**. Applying is open to anyone and each application notifies every admin, so it is limited (`backend/app/throttle.py`): at most 3 an hour from one address and 30 an hour across the site (`APPLY_LIMIT_PER_IP_PER_HOUR`, `APPLY_LIMIT_PER_HOUR`); beyond that the applicant is told how long to wait, and nothing is made or sent.
 - **The app never checks a registration by itself.** An admin looks the number up on the council's own website and approves or rejects it under **Applications**; a rejection needs a reason, which the physiotherapist is shown. Every decision records who made it, when and how, and is audited. Admins are notified of each application, and the applicant of the decision.
 - Until approved, a physiotherapist sees only a waiting page, and the API refuses every physiotherapist feature (`PhysioUser` in `backend/app/deps.py`): no invite codes, patients, plans, sessions or chat. An invite code from an unapproved physiotherapist does not register anyone, and an admin cannot assign a patient to one.
 - One registration number cannot be claimed by two live accounts; a rejected claim frees it for its real holder.
