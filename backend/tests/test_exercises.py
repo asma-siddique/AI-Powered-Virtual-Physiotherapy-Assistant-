@@ -1,10 +1,13 @@
 """US 7.1 exercise templates, 7.2 active exercise control, 2.3 library selection."""
 
+import uuid
+
 import pytest
 from sqlalchemy import select
 
 from app.models import AuditLog, ExerciseTemplate, Role
-from tests.conftest import CHECK, SEEDED_EXERCISES, bearer, sign_in
+from tests.conftest import CHECK, SEEDED_EXERCISES, SEEDED_TEMPLATES, bearer, sign_in
+from tests.test_sessions import SESSIONS, Case, good_setup
 
 ADMIN = "/api/v1/admin/exercises"
 PICKER = "/api/v1/physio/exercises"
@@ -36,6 +39,41 @@ def physio(client, make):
 
 def test_migrations_add_the_five_supported_exercises():
     assert SEEDED_EXERCISES == ["Arm Abduction", "Leg Abduction", "Leg Lunge", "Push-ups", "Squats"]
+
+
+def test_squat_knee_valgus_warns_but_never_pauses(client, make, db):
+    """Migration 0019: from the front, a squat turned a little reads as knee
+    valgus that is not there (docs/camera-setup-study.md), so the check keeps
+    its warnings but has no RED level."""
+    squats = next(t for t in SEEDED_TEMPLATES if t["slug"] == "squats")
+    valgus = next(c for c in squats["checks"] if c["key"] == "knee_valgus")
+    assert (valgus["info"], valgus["amber"], valgus["red"]) == (3.0, 5.0, None)
+    # A new version, so sessions judged before keep their own thresholds.
+    assert squats["version"] >= 3
+
+    # Far past the old RED level, a squat repetition is AMBER and goes on.
+    db.add(ExerciseTemplate(**squats))
+    db.commit()
+    case = Case(client, make, exercise="Squats-placeholder")
+    case.plan = case.assign("Real squats", db.get(ExerciseTemplate, squats["id"]))
+    landmarks = dict.fromkeys(case.requirements().json()["required_landmarks"], 0.93)
+    started = case.start(good_setup(visibility=landmarks))
+    assert started.status_code == 201, started.text
+    measures = {c["key"]: 0.0 for c in squats["checks"]} | {"knee_valgus": 25.0}
+    rep = client.post(
+        f"{SESSIONS}/{started.json()['id']}/repetitions",
+        json={
+            "client_key": str(uuid.uuid4()),
+            "set_number": 1,
+            "rep_number": 1,
+            "started_ms": 1000,
+            "ended_ms": 3000,
+            "measures": measures,
+        },
+        headers=case.headers,
+    )
+    assert rep.status_code == 201, rep.text
+    assert (rep.json()["tier"], rep.json()["pause"]) == ("amber", None)
 
 
 def test_admin_creates_a_template_with_its_profile_and_thresholds(client, db, admin):

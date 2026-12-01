@@ -164,7 +164,7 @@ Every level is learned from the 8 non-test subjects' labelled repetitions, filme
 | Leg lunge | back posture | 0.56 (0.41–0.69), none | 10 / 20 / none → 13.5 / 18.5 / none |
 | Push-ups | body line | **0.82 (0.73–0.91)** | 5 / 12 / 20 → 25 / 31 / 33 |
 | Push-ups | depth | 0.57 (0.46–0.69), none | 10 / 25 / none → 22 / 45 / none |
-| Squats | knee alignment | **0.71 (0.58–0.84)** | 5 / 10 / 15 → 3 / 5 / 10 |
+| Squats | knee alignment | **0.71 (0.58–0.84)** | 5 / 10 / 15 → 3 / 5 / 10 → 3 / 5 / none (migration 0019: from the front, a slight turn reads as valgus, so it warns but never pauses; docs/camera-setup-study.md) |
 | Squats | back posture | 0.55 (0.39–0.69), none | 10 / 20 / 30 → 5 / 8.5 / none |
 | Squats | depth | 0.35 (0.21–0.49), reversed | 10 / 25 / none → 56.5 / 70.5 / none |
 
