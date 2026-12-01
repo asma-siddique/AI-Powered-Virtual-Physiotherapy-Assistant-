@@ -56,6 +56,31 @@ def registration_failed() -> ApiError:
     )
 
 
+def registration_number_taken() -> ApiError:
+    return ApiError(
+        status.HTTP_409_CONFLICT,
+        "registration_number_taken",
+        "Another account has already applied with this registration number. "
+        "If it is yours, contact the PhysioAI admin.",
+    )
+
+
+def physiotherapist_not_verified(rejected: bool) -> ApiError:
+    """A physiotherapist whose registration an admin has not approved."""
+    if rejected:
+        return ApiError(
+            status.HTTP_403_FORBIDDEN,
+            "physiotherapist_rejected",
+            "Your application was not approved, so you cannot work with patients. "
+            "If you think this is a mistake, contact the PhysioAI admin.",
+        )
+    return ApiError(
+        status.HTTP_403_FORBIDDEN,
+        "physiotherapist_pending",
+        "An admin is still checking your registration. You can work with patients once it is approved.",
+    )
+
+
 def unauthenticated(code: str = "not_authenticated") -> ApiError:
     messages = {
         "not_authenticated": "Sign in to continue.",

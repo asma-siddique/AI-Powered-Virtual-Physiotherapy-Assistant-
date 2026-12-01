@@ -28,6 +28,8 @@ next update the board.
 
 | Screen | Route | Story | Status | Code |
 |---|---|---|---|---|
+| **Apply to join** (from the physiotherapist sign-in) | `/apply` | Onboarding (panel) | **Built** | `features/auth/ui/apply_screen.dart` |
+| **Waiting for approval** (all a pending or rejected physiotherapist sees) | `/awaiting-approval` | Onboarding (panel) | **Built** | `features/auth/ui/awaiting_approval_screen.dart` |
 | Dashboard (patients, invite codes) | `/physio` | 1.1 | Built | `features/physio/physio_pages.dart` |
 | Patients (Plan, Reference, Report per patient) | `/physio/patients` | 2.1, 5.3 | Built | `features/physio/physio_pages.dart` |
 | **A patient's page**: Progress, Sessions, Insights | `/physio/patients/:id` | 5.1 (SCRUM-327, SCRUM-220) | **Built in this branch** | `features/physio/patient_detail_page.dart` |
@@ -43,6 +45,7 @@ next update the board.
 |---|---|---|---|---|
 | Overview | `/admin` | 7.3 | Built | `features/admin/admin_pages.dart` |
 | Users & Roles | `/admin/users` | 7.3, 1.3 | Built | `features/admin/users_page.dart` |
+| **Applications** (approve or reject physiotherapists) | `/admin/applications` | Onboarding (panel) | **Built** | `features/admin/applications_page.dart` |
 | Exercise Library, exercise form | `/admin/exercises`, `/admin/exercises/:id` | 7.1, 7.2 | Built | `features/admin/exercise_library_page.dart` |
 | Scoring Models (register, promote, roll back) | `/admin/models` | 4.3 (SCRUM-297) | Built | `features/admin/scoring_models_page.dart` |
 | **Patient Feedback** (every patient) | `/admin/feedback` | none (team addition) | **Built in this branch** | `features/feedback/feedback_pages.dart` |
@@ -73,6 +76,28 @@ The patient's page and Data Stores use the existing insight endpoints of
 migration `0018_messages_and_feedback.py`; the tests are
 `backend/tests/test_chat_and_feedback.py` and
 `frontend/test/staff_screens_test.dart`.
+
+## Physiotherapist onboarding
+
+A physiotherapist applies with their registration number; an admin checks it
+on the council's own website (the app never checks it by itself) and approves
+or rejects it. Until approved, every physiotherapist endpoint refuses them
+(`PhysioUser` in `backend/app/deps.py`). Table, rules and row-level security:
+migration `0019_physiotherapist_profiles.py`.
+
+| Endpoint | Who | What |
+|---|---|---|
+| `POST /api/v1/auth/apply` | Anyone | Apply: name, email or mobile, password, `licence_number`, `council` ("AHPC"); signed in, pending. 409 `registration_number_taken` |
+| `GET /api/v1/auth/me` | Signed in | Now also `registration` for a physiotherapist: status, number, council, rejection reason |
+| `GET /api/v1/admin/physiotherapist-applications?status=pending\|verified\|rejected\|all` | Admin | The queue, oldest first |
+| `POST /api/v1/admin/physiotherapist-applications/{id}/verify` | Admin | Approve; 409 `application_decided` if already decided |
+| `POST /api/v1/admin/physiotherapist-applications/{id}/reject` | Admin | `{reason}` (5 to 500 characters), shown to the physiotherapist |
+| `POST /api/v1/admin/users` | Admin | A physiotherapist now needs `licence_number`, checked by the admin |
+
+Physiotherapist endpoints answer 403 `physiotherapist_pending` or
+`physiotherapist_rejected` until approval. Tests: `backend/tests/test_physiotherapist_*.py`,
+`frontend/test/physio_applications_test.dart` and the onboarding tests in
+`frontend/test/auth_flow_test.dart`.
 
 ## Still left
 

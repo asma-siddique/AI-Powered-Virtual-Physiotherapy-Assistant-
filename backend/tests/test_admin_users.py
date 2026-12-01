@@ -12,6 +12,7 @@ from app.models import (
     ExercisePlan,
     Notification,
     PatientAssignment,
+    PhysiotherapistProfile,
     Role,
 )
 from tests.conftest import PASSWORD, bearer, sign_in
@@ -111,12 +112,21 @@ def test_list_can_be_filtered_by_role_status_and_search_text(client, make, heade
 def test_admin_creates_a_physiotherapist_who_must_choose_their_own_password(client, db, admin, headers):
     response = client.post(
         USERS,
-        json={"full_name": "  Omar   Farooq ", "identifier": "Omar@Clinic.Test", "role": "physiotherapist"},
+        json={
+            "full_name": "  Omar   Farooq ",
+            "identifier": "Omar@Clinic.Test",
+            "role": "physiotherapist",
+            "licence_number": "ahpc-777",
+        },
         headers=headers,
     )
 
     assert response.status_code == 201, response.text
     created = response.json()
+    # The admin checked the registration before creating the account.
+    profile = db.get(PhysiotherapistProfile, uuid.UUID(created["user"]["id"]))
+    assert (profile.licence_number, profile.status) == ("AHPC-777", "verified")
+    assert profile.review_method == "manual" and profile.reviewed_by == admin.id
     temporary = created["temporary_password"]
     assert created["user"]["full_name"] == "Omar Farooq"
     assert created["user"]["email"] == "omar@clinic.test"

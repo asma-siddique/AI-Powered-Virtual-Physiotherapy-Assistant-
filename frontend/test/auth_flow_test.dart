@@ -14,6 +14,7 @@ import 'package:physioai/core/api/token_store.dart';
 import 'package:physioai/core/voice/voice_coach.dart';
 import 'package:physioai/features/account/account_repository.dart';
 import 'package:physioai/features/admin/admin_repository.dart';
+import 'package:physioai/features/admin/applications_repository.dart';
 import 'package:physioai/features/admin/exercise_library_repository.dart';
 import 'package:physioai/features/admin/scoring_models_repository.dart';
 import 'package:physioai/features/admin/user_management_repository.dart';
@@ -43,6 +44,9 @@ SessionUser user(
   String? physiotherapist,
   bool advisoryAcknowledged = true,
   bool passwordChangeRequired = false,
+  // A physiotherapist's registration: approved unless a test says otherwise.
+  String registration = 'verified',
+  String? reviewNote,
 }) => SessionUser(
   account: Account(
     id: 'id-${role.apiValue}',
@@ -56,6 +60,14 @@ SessionUser user(
   // Only patients are ever asked to acknowledge the advisory.
   advisoryAcknowledged: role == UserRole.patient ? advisoryAcknowledged : null,
   passwordChangeRequired: passwordChangeRequired,
+  registration: role == UserRole.physiotherapist
+      ? Registration(
+          status: registration,
+          licenceNumber: 'AHPC-12345',
+          councilName: 'Allied Health Professionals Council (Pakistan)',
+          reviewNote: reviewNote,
+        )
+      : null,
 );
 
 class FakeAuthRepository implements AuthRepository {
@@ -123,8 +135,86 @@ class FakeAuthRepository implements AuthRepository {
     );
   }
 
+  final applications =
+      <({String fullName, String identifier, String licenceNumber})>[];
+
+  @override
+  Future<SessionUser> apply({
+    required String fullName,
+    required String identifier,
+    required String password,
+    required String licenceNumber,
+    String council = 'AHPC',
+  }) async {
+    applications.add((
+      fullName: fullName,
+      identifier: identifier,
+      licenceNumber: licenceNumber,
+    ));
+    if (failure != null) throw failure!;
+    // As the server does: the new account waits for an admin.
+    return user(UserRole.physiotherapist, fullName, registration: 'pending');
+  }
+
   @override
   Future<void> signOut() async => signOuts++;
+}
+
+/// Physiotherapists' registrations as the server holds them.
+class FakeApplicationsRepository implements ApplicationsRepository {
+  FakeApplicationsRepository([List<PhysioApplication>? list])
+    : list = list ?? [];
+
+  final List<PhysioApplication> list;
+  final calls = <String>[];
+  ApiException? failure;
+
+  @override
+  Future<List<PhysioApplication>> applications(
+    ApplicationStatus? status,
+  ) async => [
+    for (final application in list)
+      if (status == null || application.status == status) application,
+  ];
+
+  PhysioApplication _decide(
+    String accountId,
+    ApplicationStatus status,
+    String? note,
+  ) {
+    final index = list.indexWhere((a) => a.accountId == accountId);
+    final before = list[index];
+    final decided = PhysioApplication(
+      accountId: before.accountId,
+      fullName: before.fullName,
+      email: before.email,
+      licenceNumber: before.licenceNumber,
+      council: before.council,
+      councilName: before.councilName,
+      status: status,
+      submittedAt: before.submittedAt,
+      reviewMethod: 'manual',
+      reviewedBy: const PersonRef(id: 'id-admin', fullName: 'Alex Morgan'),
+      reviewedAt: DateTime(2026, 12, 2),
+      reviewNote: note,
+    );
+    list[index] = decided;
+    return decided;
+  }
+
+  @override
+  Future<PhysioApplication> verify(String accountId) async {
+    calls.add('verify $accountId');
+    if (failure != null) throw failure!;
+    return _decide(accountId, ApplicationStatus.verified, null);
+  }
+
+  @override
+  Future<PhysioApplication> reject(String accountId, String reason) async {
+    calls.add('reject $accountId $reason');
+    if (failure != null) throw failure!;
+    return _decide(accountId, ApplicationStatus.rejected, reason);
+  }
 }
 
 class FakePhysioRepository implements PhysioRepository {
@@ -603,9 +693,11 @@ class FakeUserManagementRepository implements UserManagementRepository {
     required String identifier,
     required UserRole role,
     String? physiotherapistId,
+    String? licenceNumber,
   }) async {
     calls.add(
-      'create $fullName $identifier ${role.apiValue} $physiotherapistId',
+      'create $fullName $identifier ${role.apiValue} $physiotherapistId'
+      '${licenceNumber == null ? '' : ' $licenceNumber'}',
     );
     if (failure != null) throw failure!;
     final created = managed(
@@ -1245,6 +1337,7 @@ Future<FakeAuthRepository> pumpApp(
   FakeChatRepository? chat,
   FakeFeedbackRepository? feedback,
   FakeInsightsRepository? insights,
+  FakeApplicationsRepository? applications,
 }) async {
   tester.view.physicalSize = const Size(1400, 1100);
   tester.view.devicePixelRatio = 1;
@@ -1288,6 +1381,9 @@ Future<FakeAuthRepository> pumpApp(
         ),
         insightsRepositoryProvider.overrideWithValue(
           insights ?? FakeInsightsRepository(),
+        ),
+        applicationsRepositoryProvider.overrideWithValue(
+          applications ?? FakeApplicationsRepository(),
         ),
         if (saver != null) fileSaverProvider.overrideWithValue(saver),
         voiceCoachProvider.overrideWithValue(
@@ -1355,9 +1451,27 @@ void main() {
     final patient = SignedIn(user(UserRole.patient, 'Jane Cooper'));
     final admin = SignedIn(user(UserRole.admin, 'Alex Morgan'));
 
+    test('a physiotherapist awaiting approval opens nothing but the waiting '
+        'page', () {
+      for (final status in ['pending', 'rejected']) {
+        final waiting = SignedIn(
+          user(UserRole.physiotherapist, 'Dr. Hina Shah', registration: status),
+        );
+        for (final location in ['/physio', '/physio/patients', '/admin']) {
+          expect(redirectFor(waiting, location), '/awaiting-approval');
+        }
+        expect(redirectFor(waiting, '/awaiting-approval'), isNull);
+      }
+      final approved = SignedIn(user(UserRole.physiotherapist, 'Dr. Sarah'));
+      expect(redirectFor(approved, '/physio/patients'), isNull);
+      expect(redirectFor(approved, '/awaiting-approval'), '/physio');
+      expect(redirectFor(patient, '/awaiting-approval'), '/patient');
+    });
+
     test('signed-out visitors can only open the public screens', () {
       expect(redirectFor(signedOut, '/'), isNull);
       expect(redirectFor(signedOut, '/register'), isNull);
+      expect(redirectFor(signedOut, '/apply'), isNull);
       expect(redirectFor(signedOut, '/sign-in'), isNull);
       expect(redirectFor(signedOut, '/sign-in/admin'), isNull);
       expect(redirectFor(signedOut, '/admin/users'), '/sign-in');
@@ -1428,26 +1542,170 @@ void main() {
     expect(find.byKey(const Key('create-account')), findsOneWidget);
   });
 
-  for (final role in [UserRole.physiotherapist, UserRole.admin]) {
-    testWidgets('${role.label} gets sign-in only, with no account creation', (
+  testWidgets('Admin gets sign-in only, with no account creation', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+
+    await openSignInAs(tester, UserRole.admin);
+
+    expect(find.text('Sign in as Admin'), findsOneWidget);
+    expect(find.byKey(const Key('sign-in-submit')), findsOneWidget);
+    expect(find.byKey(const Key('create-account')), findsNothing);
+    expect(find.byKey(const Key('apply-to-join')), findsNothing);
+    expect(
+      find.text('Admin accounts are created by your clinic administrator.'),
+      findsOneWidget,
+    );
+  });
+
+  group('A physiotherapist applying to join', () {
+    Future<void> openApplication(WidgetTester tester) async {
+      await openSignInAs(tester, UserRole.physiotherapist);
+      expect(find.byKey(const Key('create-account')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('apply-to-join')));
+      await tester.tap(find.byKey(const Key('apply-to-join')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> fillIn(WidgetTester tester, {String licence = ''}) async {
+      for (final (key, value) in [
+        ('apply-name', 'Dr. Hina Shah'),
+        ('apply-identifier', 'hina@example.test'),
+        ('apply-password', 'Recover-2026'),
+        ('apply-confirm', 'Recover-2026'),
+        ('apply-licence', licence),
+      ]) {
+        await tester.enterText(find.byKey(Key(key)), value);
+      }
+      await tester.ensureVisible(find.byKey(const Key('apply-submit')));
+      await tester.tap(find.byKey(const Key('apply-submit')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('says an admin checks the registration, and sends it', (
       tester,
     ) async {
-      await pumpApp(tester);
+      final auth = await pumpApp(tester);
+      await openApplication(tester);
 
-      await openSignInAs(tester, role);
+      expect(find.text('Apply to join as a physiotherapist'), findsOneWidget);
+      expect(find.byKey(const Key('apply-how-it-works')), findsOneWidget);
+      // Never a claim that the app checks it by itself.
+      expect(find.textContaining('automatic'), findsNothing);
 
-      expect(find.text('Sign in as ${role.label}'), findsOneWidget);
-      expect(find.byKey(const Key('sign-in-submit')), findsOneWidget);
-      expect(find.byKey(const Key('create-account')), findsNothing);
-      expect(find.text('Create an account'), findsNothing);
+      await fillIn(tester);
+      expect(find.text('Enter your registration number.'), findsOneWidget);
+      // Also said next to the button, in case the field is scrolled away.
+      expect(find.byKey(const Key('apply-fix-fields')), findsOneWidget);
+      await fillIn(tester, licence: 'AHPC#12');
       expect(
         find.text(
-          '${role.label} accounts are created by your clinic administrator.',
+          'Enter the registration number as it is on your certificate.',
         ),
         findsOneWidget,
       );
+      expect(auth.applications, isEmpty);
+
+      await fillIn(tester, licence: ' ahpc-12345 ');
+
+      expect(auth.applications.single.licenceNumber, 'ahpc-12345');
+      expect(auth.applications.single.fullName, 'Dr. Hina Shah');
+      expect(find.text('Apply to join as a physiotherapist'), findsNothing);
+      // Straight to the waiting page, not the dashboard.
+      expect(find.text('Your application is being checked'), findsOneWidget);
     });
-  }
+
+    testWidgets('a registration someone else applied with is explained', (
+      tester,
+    ) async {
+      final auth = await pumpApp(tester);
+      auth.failure = const ApiException(
+        code: 'registration_number_taken',
+        message:
+            'Another account has already applied with this registration '
+            'number. If it is yours, contact the PhysioAI admin.',
+        statusCode: 409,
+      );
+      await openApplication(tester);
+
+      await fillIn(tester, licence: 'AHPC-12345');
+
+      expect(find.byKey(const Key('apply-error')), findsOneWidget);
+      expect(find.textContaining('contact the PhysioAI admin'), findsOneWidget);
+      expect(find.byKey(const Key('apply-fix-fields')), findsNothing);
+      // Shown between the last field and the button, where the person is
+      // looking when they press it, not at the top of a long form.
+      double top(String key) => tester.getTopLeft(find.byKey(Key(key))).dy;
+      expect(top('apply-error'), greaterThan(top('apply-licence')));
+      expect(top('apply-error'), lessThan(top('apply-submit')));
+      expect(find.text('Apply to join as a physiotherapist'), findsOneWidget);
+    });
+
+    testWidgets('waits on its own page until an admin approves', (
+      tester,
+    ) async {
+      final auth = await pumpApp(
+        tester,
+        auth: FakeAuthRepository(
+          saved: user(
+            UserRole.physiotherapist,
+            'Dr. Hina Shah',
+            registration: 'pending',
+          ),
+        ),
+      );
+
+      expect(find.text('Your application is being checked'), findsOneWidget);
+      expect(find.textContaining('registration AHPC-12345'), findsOneWidget);
+      expect(find.text('Dashboard'), findsNothing); // no sidebar, no features
+
+      await tapKey(tester, 'check-approval');
+      expect(find.byKey(const Key('still-waiting')), findsOneWidget);
+
+      // The admin approves; checking again opens the dashboard.
+      auth.saved = user(UserRole.physiotherapist, 'Dr. Hina Shah');
+      await tapKey(tester, 'check-approval');
+      expect(find.text('Your application is being checked'), findsNothing);
+      expect(find.text('Dashboard'), findsWidgets);
+    });
+
+    testWidgets('a rejected physiotherapist is told why, and can sign out', (
+      tester,
+    ) async {
+      final auth = await pumpApp(
+        tester,
+        auth: FakeAuthRepository(
+          saved: user(
+            UserRole.physiotherapist,
+            'Someone Else',
+            registration: 'rejected',
+            reviewNote: 'The council lists this number under another name.',
+          ),
+        ),
+      );
+
+      expect(find.text('Your application was not approved'), findsOneWidget);
+      expect(
+        find.text('Reason: The council lists this number under another name.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('check-approval')), findsNothing);
+
+      await tapKey(tester, 'awaiting-sign-out');
+      expect(auth.signOuts, 1);
+    });
+
+    testWidgets('links back to the physiotherapist sign-in', (tester) async {
+      await pumpApp(tester);
+      await openApplication(tester);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Sign In').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sign in as Physiotherapist'), findsOneWidget);
+    });
+  });
 
   testWidgets('Change role goes back to the role step', (tester) async {
     await pumpApp(tester);

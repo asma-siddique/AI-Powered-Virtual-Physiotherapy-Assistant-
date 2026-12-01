@@ -31,9 +31,18 @@ User and role management for admins (user stories 7.3 and 1.3):
 - A new or reset account gets a temporary password that is shown to the admin once. Until its owner replaces it, the server refuses everything except reading their own profile, choosing a password and signing out.
 - Deactivating signs the account out everywhere and stops sign-in; nothing it created is removed. A physiotherapist who still has active patients cannot be deactivated or made an admin until those patients are reassigned.
 - Reassigning closes the old assignment and opens a new one in the same request, so the previous physiotherapist loses access and the new one gains it at once. The patient's plan carries over, and all three people are notified.
-- Roles change only between Physiotherapist and Admin. A patient account never becomes a staff account or the other way round, because it carries a physiotherapist link, consent and clinical records. The person is signed out so the new role applies immediately.
+- Roles change only between Physiotherapist and Admin. A patient account never becomes a staff account or the other way round, because it carries a physiotherapist link, consent and clinical records. An account becomes a physiotherapist only if it already holds an approved registration (see onboarding below). The person is signed out so the new role applies immediately.
 - An admin cannot deactivate, demote or reset their own account, so the system can never be left without an admin.
 - Every one of these changes is written to the audit log with who did it and what changed.
+
+Physiotherapist onboarding (panel suggestion; migration 0019):
+
+- A physiotherapist applies from their sign-in screen (**Apply to join**) with their registration number from the Allied Health Professionals Council (AHPC). The account is made at once but stays **pending**.
+- **The app never checks a registration by itself.** An admin looks the number up on the council's own website and approves or rejects it under **Applications**; a rejection needs a reason, which the physiotherapist is shown. Every decision records who made it, when and how, and is audited. Admins are notified of each application, and the applicant of the decision.
+- Until approved, a physiotherapist sees only a waiting page, and the API refuses every physiotherapist feature (`PhysioUser` in `backend/app/deps.py`): no invite codes, patients, plans, sessions or chat. An invite code from an unapproved physiotherapist does not register anyone, and an admin cannot assign a patient to one.
+- One registration number cannot be claimed by two live accounts; a rejected claim frees it for its real holder.
+- An admin creating a physiotherapist directly enters the registration number they have checked. Physiotherapists who existed before onboarding are marked "existing account", and the seeded demo physiotherapist "seeded".
+- Not yet covered: proving the applicant is the person the number belongs to (for example a video call with their CNIC). The options are written up for the next iteration.
 
 There is no email service yet, so a forgotten password is reset by an admin rather than by a self-service link.
 
