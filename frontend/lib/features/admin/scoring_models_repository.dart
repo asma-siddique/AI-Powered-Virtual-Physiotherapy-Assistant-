@@ -276,7 +276,7 @@ final scoringRegistryProvider = FutureProvider.autoDispose<ScoringRegistry>(
 
 /// How much of the app's own validation data there is: repetitions
 /// physiotherapists labelled, and how quickly feedback appeared (backend
-/// migration 0023).
+/// migration 0026).
 class ValidationSummary {
   const ValidationSummary({
     this.labelledRepetitions = 0,

@@ -43,7 +43,7 @@ class SeverityCheck {
   final String correctiveMessage;
 
   /// Only a validated check gives the patient feedback or pauses a session;
-  /// one that is not is review-only (backend migration 0019).
+  /// one that is not is review-only (backend migration 0022).
   final bool validated;
 
   /// What validated it: the evidence in the data, or who reviewed it.

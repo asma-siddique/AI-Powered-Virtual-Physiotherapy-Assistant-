@@ -3,11 +3,16 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app import pose
 from app.exercise_schemas import ExerciseBrief, SeverityCheck
 from app.schemas import PersonRef
+
+# What a patient's device sends during a session is measurements only (US 8.2,
+# SCRUM-303). A field the API does not know, such as a picture, is refused
+# rather than silently dropped, so nothing can ever be sent "just in case".
+MEASUREMENTS_ONLY = ConfigDict(extra="forbid")
 
 # Longest session the app will describe a repetition in: six hours.
 MAX_SESSION_MS = 6 * 60 * 60 * 1000
@@ -33,11 +38,19 @@ class PrecheckRequirements(BaseModel):
     camera_view: str = "front"
     front_min_ratio: float
     side_max_ratio: float
+    # The trunk's least length as a share of the picture's height, and how far
+    # the middle of the hips may be from the middle of the picture.
+    min_trunk_size: float = 0.0
+    max_centre_offset: float = 1.0
+    # Below this many frames a second, repetitions are not judged.
+    min_frame_rate: float = 0.0
 
 
 class PrecheckEvidence(BaseModel):
     """What the app measured while the setup held steady. The server judges it
     against the same thresholds; there is no "passed" flag to send."""
+
+    model_config = MEASUREMENTS_ONLY
 
     # Average brightness of the picture, 0 (black) to 1 (white).
     brightness: float = Field(ge=0, le=1)
@@ -48,6 +61,12 @@ class PrecheckEvidence(BaseModel):
     # Shoulder width against trunk height during the hold: the least seen
     # when the exercise faces the camera, the most seen when it is side-on.
     shoulder_ratio: float | None = Field(default=None, ge=0, le=10)
+    # The shortest the trunk (shoulders to hips) was during the hold, as a
+    # share of the picture's height: how close the patient stands.
+    trunk_size: float | None = Field(default=None, ge=0, le=5)
+    # The furthest the middle of the hips was from the middle of the picture
+    # during the hold, as a share of its width.
+    centre_offset: float | None = Field(default=None, ge=0, le=1)
 
     @field_validator("visibility")
     @classmethod
@@ -61,6 +80,8 @@ class PrecheckEvidence(BaseModel):
 
 
 class SessionStart(BaseModel):
+    model_config = MEASUREMENTS_ONLY
+
     plan_exercise_id: uuid.UUID
     precheck: PrecheckEvidence
 
@@ -113,6 +134,8 @@ class RepetitionIn(BaseModel):
     """One repetition the app counted. It carries measurements only: the
     server decides how serious they are."""
 
+    model_config = MEASUREMENTS_ONLY
+
     # Made by the app once per repetition, so a retry stores nothing new.
     client_key: uuid.UUID
     set_number: int = Field(ge=1, le=50)
@@ -128,6 +151,9 @@ class RepetitionIn(BaseModel):
     # not be measured. Read by the session's scorer; only the first
     # repetitions of a session keep them, resampled (app.personal).
     frames: list[list[float | None]] | None = Field(default=None, min_length=2, max_length=MAX_SERIES_FRAMES)
+    # Frames a second the camera was tracked at during this repetition. Below
+    # the minimum the repetition is not judged (SCRUM-345).
+    frame_rate: float | None = Field(default=None, ge=0, le=1000)
 
     @field_validator("frames")
     @classmethod
@@ -312,11 +338,15 @@ class SessionBrief(BaseModel):
     pain_before: int | None = None
     pain_after: int | None = None
     has_notes: bool = False
+    # Repetitions not judged because the camera was tracked too slowly.
+    slow_tracking_repetitions: int = 0
 
 
 class PainIn(BaseModel):
     """An optional pain rating around a session (US 5.3). Either part may be
     left out; nothing here is ever required to start or end a session."""
+
+    model_config = MEASUREMENTS_ONLY
 
     # before | after
     moment: Literal["before", "after"]
@@ -416,6 +446,8 @@ class SessionOut(BaseModel):
     series: SeriesSpec | None = None
     # Set once the session has ended.
     summary: SessionSummary | None = None
+    # Repetitions not judged because the camera was tracked too slowly.
+    slow_tracking_repetitions: int = 0
 
 
 class ReferenceIn(BaseModel):

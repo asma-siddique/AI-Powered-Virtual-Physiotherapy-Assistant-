@@ -1,4 +1,4 @@
-"""Validating the app on its own patients (migration 0023).
+"""Validating the app on its own patients (migration 0026).
 
 REHAB24-6 says whether a repetition was correct. It cannot say how serious a
 mistake was (US 3.4 asks the tiers to agree with expert labels at least 85%

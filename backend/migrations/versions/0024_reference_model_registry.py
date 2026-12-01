@@ -1,7 +1,7 @@
 """personal-2 joins the model registry as the production reference model
 
-Revision ID: 0021
-Revises: 0020
+Revision ID: 0024
+Revises: 0023
 Create Date: 2026-12-01
 
 How a repetition is judged against a patient's own reference (app.personal)
@@ -31,8 +31,8 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0021"
-down_revision: Union[str, Sequence[str], None] = "0020"
+revision: str = "0024"
+down_revision: Union[str, Sequence[str], None] = "0023"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -14,7 +14,7 @@ The rules it enforces:
 - Evaluation records and decisions are never changed or deleted; the
   database refuses (migration 0013).
 
-Two models are in production at any moment (migration 0021): the one that
+Two models are in production at any moment (migration 0024): the one that
 scores a session (the rule or a classifier) and the reference model that
 judges a repetition against a patient's own reference (app.personal). Each is
 promoted against, and rolled back to, models of its own kind only.

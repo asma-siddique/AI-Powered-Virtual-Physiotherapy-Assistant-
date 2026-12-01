@@ -25,16 +25,16 @@ ML_RECORD = ROOT / "ml" / "model_records" / "personal-2.json"
 WIDTH = len(personal.CHANNELS)
 
 
-def _migration_0021():  # the same module conftest loads
-    path = ROOT / "backend" / "migrations" / "versions" / "0021_reference_model_registry.py"
-    spec = importlib.util.spec_from_file_location("migration_0021", path)
+def _migration_0024():  # the same module conftest loads
+    path = ROOT / "backend" / "migrations" / "versions" / "0024_reference_model_registry.py"
+    spec = importlib.util.spec_from_file_location("migration_0024", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-# What migration 0021 registered as the production reference model.
-MODEL = _migration_0021().RECORD["model"]
+# What migration 0024 registered as the production reference model.
+MODEL = _migration_0024().RECORD["model"]
 SLUGS = sorted(MODEL["exercises"])
 
 
@@ -109,7 +109,7 @@ def with_reference(arm: Arm) -> list[str]:
 def test_the_registered_model_is_the_one_learned_from_rehab24_6():
     derived = json.loads(ML_EVALUATION.read_text())
     record = json.loads(ML_RECORD.read_text())
-    assert _migration_0021().RECORD == record
+    assert _migration_0024().RECORD == record
     assert derived["model"]["exercises"] == MODEL["exercises"]
     assert derived["test"] == record["test"]
     assert derived["reference_repetitions"] == personal.REFERENCE_REPETITIONS

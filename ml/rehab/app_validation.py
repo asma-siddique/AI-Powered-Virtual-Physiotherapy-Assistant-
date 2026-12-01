@@ -1,5 +1,5 @@
 """How the app does on its own patients, from what physiotherapists labelled
-(backend migration 0023, Admin > Scoring Models > Validation data > Export).
+(backend migration 0026, Admin > Scoring Models > Validation data > Export).
 
 REHAB24-6 cannot answer three questions the user stories ask, and the app's
 own sessions can:
@@ -17,7 +17,7 @@ own sessions can:
 
 And, for each check: does what it measured tell the repetitions the
 physiotherapist said it went wrong on from the rest? That is the evidence a
-review-only check needs before an admin validates it (migration 0019).
+review-only check needs before an admin validates it (migration 0022).
 
     python -m rehab.app_validation --export validation-export.json
 

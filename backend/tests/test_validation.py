@@ -1,4 +1,4 @@
-"""Validating the app on its own patients (migration 0023): physiotherapists'
+"""Validating the app on its own patients (migration 0026): physiotherapists'
 labels of repetitions they watched, the feedback times the app measured, and
 the admin's export of both, without names."""
 

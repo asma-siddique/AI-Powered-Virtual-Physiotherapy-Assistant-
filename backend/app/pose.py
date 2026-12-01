@@ -72,6 +72,35 @@ FRONT_MIN_RATIO = 0.55
 SIDE_MAX_RATIO = 0.35
 VIEWS = ("front", "side")
 
+# How big and how central the body must be for its angles to be trusted
+# (SCRUM-309/310; docs/camera-setup-study.md). Tracking noise is a few pixels
+# whatever the distance, so a small body gives noisy angles. Judged on the
+# standing trunk (shoulders to hips) during the check: at 20% of the
+# picture's height or more, within about 3.4 m of a laptop camera, the working
+# joint's error stays within about 7 degrees (95th percentile).
+MIN_TRUNK_SIZE = 0.20
+# Standing off to one side films the body at a slant. Most exercises barely
+# notice, but a squat's knees bend towards the camera, so a slant of a few
+# degrees already shows as knee valgus: 0.5 m off-centre at 3 m added 10
+# degrees. The middle of the hips must be this close to the middle of the
+# picture, as a fraction of its width.
+MAX_CENTRE_OFFSET = 0.15
+# Frames a second the camera must be tracked at for a repetition to be judged
+# (SCRUM-345). Each check and the counter take the middle of the last three
+# frames, so one bad frame cannot pause a session; at a low frame rate those
+# three frames span so long that peaks are smoothed away. Simulated over
+# 2,000 repetitions of 1.5 to 3 s: at 10 frames a second the highest angle
+# reached is under-read by 2.2 degrees (95th percentile) and a short
+# deviation by 2.9; at 6, by 5.9 and 6.7; at 4, by 13.2 and 11.0
+# (app/camera_study.py, frame_rate_study; docs/slow-tracking.md). Below this
+# the app stops counting and the API refuses to judge.
+MIN_FRAME_RATE = 10.0
+CENTRE_OFFSET_BY_EXERCISE = {"squats": 0.06}
+
+
+def max_centre_offset(exercise_slug: str) -> float:
+    return CENTRE_OFFSET_BY_EXERCISE.get(exercise_slug, MAX_CENTRE_OFFSET)
+
 
 def facing_ok(view: str, shoulder_ratio: float | None) -> bool:
     """Whether the patient faces the camera the way the exercise needs."""
@@ -140,9 +169,13 @@ def precheck_problems(
     view: str = "front",
     shoulder_ratio: float | None = None,
     check_facing: bool = True,
+    trunk_size: float | None = None,
+    centre_offset: float | None = None,
+    exercise_slug: str = "",
 ) -> list[str]:
     """Why the submitted camera check does not pass; empty when it does.
-    "lighting", "steady", "facing", or "landmark:<name>" for each one not
+    "lighting", "steady", "facing", "too_far", "off_centre", or
+    "landmark:<name>" for each one not
     clearly in view. From the side the far half of the body is hidden, so a
     joint passes when either side of it is clearly in view."""
     problems = []
@@ -157,6 +190,12 @@ def precheck_problems(
             problems.append(f"landmark:{name}")
     if check_facing and not facing_ok(view, shoulder_ratio):
         problems.append("facing")
+    # Judged when the app measured them; an app that predates them is not
+    # refused for leaving them out.
+    if trunk_size is not None and trunk_size < MIN_TRUNK_SIZE:
+        problems.append("too_far")
+    if centre_offset is not None and centre_offset > max_centre_offset(exercise_slug):
+        problems.append("off_centre")
     if held_ms < HOLD_MS:
         problems.append("steady")
     return problems

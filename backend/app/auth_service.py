@@ -8,8 +8,16 @@ from sqlalchemy.orm import Session
 from app import audit, clock, consent_service, notifications, rls
 from app.config import get_settings
 from app.deps import session_problem
-from app.models import Account, AuthSession, LoginAttempt, PatientAssignment, Role
-from app.schemas import AccountOut, AuthResponse, MeResponse, PersonRef, TokenPair
+from app.models import Account, AuthSession, LoginAttempt, PatientAssignment, PhysiotherapistProfile, Role
+from app.schemas import (
+    COUNCILS,
+    AccountOut,
+    AuthResponse,
+    MeResponse,
+    PersonRef,
+    RegistrationOut,
+    TokenPair,
+)
 from app.security import create_access_token, new_refresh_token, sha256_hex
 
 log = logging.getLogger("physioai.auth")
@@ -143,12 +151,29 @@ def current_physiotherapist(db: Session, patient_id: uuid.UUID) -> Account | Non
     ).scalar_one_or_none()
 
 
+def _registration(db: Session, account: Account) -> RegistrationOut | None:
+    # Read as the system: at sign-in nobody is identified to the database yet,
+    # and this is the signed-in person's own profile.
+    with rls.system(db):
+        profile = db.get(PhysiotherapistProfile, account.id)
+        if profile is None:
+            return None
+        return RegistrationOut(
+            status=profile.status,
+            licence_number=profile.licence_number,
+            council=profile.council,
+            council_name=COUNCILS.get(profile.council) if profile.council else None,
+            review_note=profile.review_note,
+        )
+
+
 def me_response(db: Session, account: Account) -> MeResponse:
     is_patient = account.role == Role.patient
     physio = current_physiotherapist(db, account.id) if is_patient else None
     return MeResponse(
         account=AccountOut.model_validate(account),
         physiotherapist=PersonRef.model_validate(physio) if physio else None,
+        registration=_registration(db, account) if account.role == Role.physiotherapist else None,
         advisory_acknowledged=(
             consent_service.current_consent(db, account.id) is not None if is_patient else None
         ),

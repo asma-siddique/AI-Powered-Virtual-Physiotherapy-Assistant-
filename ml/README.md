@@ -24,6 +24,8 @@ Why these choices:
 
 REHAB24-6 is [CC BY-NC 4.0](https://zenodo.org/records/13305826): academic, non-commercial use only, citing Černek, Sedmidubsky and Budikova, "REHAB24-6: Physical Therapy Dataset for Analyzing Pose Estimation Methods", SISAP 2024. The dataset, the landmarks and the trained weights stay out of the repository (`ml/.gitignore`).
 
+**Changes we made to it** (as the licence asks us to say): the videos were re-tracked with MediaPipe Pose Landmarker instead of using the dataset's own skeletons; repetitions were measured with PhysioAI's own joint-angle features; the subjects were split into training, validation and test sets of our own. The files derived from it that are in this repository (`splits/`, `evaluations/`, `model_records/`, and the thresholds learned in `backend/migrations/versions/0017_learned_thresholds.py`) are shared under the same terms: credit as above, non-commercial use only. The full licence check, with the conditions we could not confirm ourselves, is in [docs/data-minimization-and-licence.md](../docs/data-minimization-and-licence.md).
+
 ## Setup (once)
 
 From the repository root, in PowerShell:
@@ -124,7 +126,7 @@ Cross-validation over the non-test subjects (`evaluations/crossval-202611121624.
 
 Why the classifier stalls: the dataset's description says the physiotherapist "suggested different exercise mistakes for each subject". Within one person, correct and incorrect repetitions do differ, but how they differ changes from person to person (for front-view arm abduction, person 2's incorrect repetitions raise the arm higher, person 9's lower). A model judging people it has never seen learns the training people's mistakes; on front-view arm abduction the production classifier gets 2 of 21 test repetitions right, confidently the wrong way round.
 
-What works: judge each repetition by its distance from the same person's own first correct repetitions. For each recording, only repetitions filmed from the side the app asks for are used (the camera angle is labelled per repetition: people sometimes turn mid-recording). The reference is the mean of the first 2 correct ones. The distance (`app.personal.distance`, the function the API runs) is taken over the exercise's own channels (its target joints on both sides and its checks); on each channel the difference is divided by its spread, how much correct repetitions typically differ from their own reference there (median, learned, at least 0.5 degrees), and the distance is the mean of those. The cut per exercise is the one with the best balanced accuracy. Spreads and cuts are learned from the data and written, with the held-out results, as a registry record (`model_records/personal-2.json`, by `--record`). Like a classifier, a reference model judges patients only once an admin has registered it under Admin > Scoring Models and promoted it past the current one on the same held-out set; migration 0021 registered `personal-2`. The classifier still judges every repetition beside it, as a second opinion.
+What works: judge each repetition by its distance from the same person's own first correct repetitions. For each recording, only repetitions filmed from the side the app asks for are used (the camera angle is labelled per repetition: people sometimes turn mid-recording). The reference is the mean of the first 2 correct ones. The distance (`app.personal.distance`, the function the API runs) is taken over the exercise's own channels (its target joints on both sides and its checks); on each channel the difference is divided by its spread, how much correct repetitions typically differ from their own reference there (median, learned, at least 0.5 degrees), and the distance is the mean of those. The cut per exercise is the one with the best balanced accuracy. Spreads and cuts are learned from the data and written, with the held-out results, as a registry record (`model_records/personal-2.json`, by `--record`). Like a classifier, a reference model judges patients only once an admin has registered it under Admin > Scoring Models and promoted it past the current one on the same held-out set; migration 0024 registered `personal-2`. The classifier still judges every repetition beside it, as a second opinion.
 
 ```
 python -m rehab.personal --data data/reps.npz --segmentation data/Segmentation.csv \
@@ -175,7 +177,7 @@ Every level is learned from the 8 non-test subjects' labelled repetitions, filme
 | Leg lunge | back posture | 0.56 (0.41–0.69), none | 10 / 20 / none → 13.5 / 18.5 / none |
 | Push-ups | body line | **0.82 (0.73–0.91)** | 5 / 12 / 20 → 25 / 31 / 33 |
 | Push-ups | depth | 0.57 (0.46–0.69), none | 10 / 25 / none → 22 / 45 / none |
-| Squats | knee alignment | **0.71 (0.58–0.84)** | 5 / 10 / 15 → 3 / 5 / 10 |
+| Squats | knee alignment | **0.71 (0.58–0.84)** | 5 / 10 / 15 → 3 / 5 / 10 → 3 / 5 / none (migration 0020: from the front, a slight turn reads as valgus, so it warns but never pauses; docs/camera-setup-study.md) |
 | Squats | back posture | 0.55 (0.39–0.69), none | 10 / 20 / 30 → 5 / 8.5 / none |
 | Squats | depth | 0.35 (0.21–0.49), reversed | 10 / 25 / none → 56.5 / 70.5 / none |
 

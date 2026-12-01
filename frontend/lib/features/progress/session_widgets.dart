@@ -255,6 +255,12 @@ class SessionCard extends StatelessWidget {
                           const Pill.neutral('In progress'),
                         if (session.wasLeftOpen)
                           const Pill.neutral('Not finished'),
+                        if (session.slowTrackingRepetitions > 0)
+                          Pill.warning(
+                            '${session.slowTrackingRepetitions} not scored: '
+                            'tracking too slow',
+                            key: Key('slow-tracking-${session.id}'),
+                          ),
                         if (session.formScore == null && !session.isUnderWay)
                           const Pill.neutral('Not scored'),
                         TierBreakdown(totals: session.totals),

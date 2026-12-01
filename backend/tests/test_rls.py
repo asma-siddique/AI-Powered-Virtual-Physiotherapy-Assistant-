@@ -33,7 +33,8 @@ from app.models import (
 )
 from tests.conftest import bearer, sign_in
 
-# Tables that hold a patient's data: each must be protected by a policy.
+# Tables that hold a patient's data, or a physiotherapist's registration:
+# each must be protected by a policy.
 PROTECTED = {
     "consents",
     "exercise_plans",
@@ -43,6 +44,7 @@ PROTECTED = {
     "messages",
     "notifications",
     "patient_assignments",
+    "physiotherapist_profiles",
     "plan_exercises",
     "prescription_edits",
     "reminder_settings",

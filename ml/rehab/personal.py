@@ -32,7 +32,7 @@ writes evaluations/personal-2.json and, with --record, the model's training
 record (kind "reference"). Like a classifier's, the record is registered under
 Admin > Scoring Models with the splits file, and judges patients only once an
 admin has promoted it past the current reference model on the same held-out
-set (US 4.3). Migration 0021 registered personal-2 from this record.
+set (US 4.3). Migration 0024 registered personal-2 from this record.
 """
 
 from __future__ import annotations

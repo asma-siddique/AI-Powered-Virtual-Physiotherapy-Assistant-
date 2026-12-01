@@ -93,6 +93,69 @@ class InviteCode(Base):
     redeemed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
 
 
+class PhysiotherapistProfile(Base):
+    """A physiotherapist's professional registration, and whether an admin
+    has checked it. One row per physiotherapist account.
+
+    The app never checks a registration by itself: an admin looks the number
+    up on the council's own website and records the decision here, with who
+    made it, when, how, and why when it is rejected (migration 0019)."""
+
+    __tablename__ = "physiotherapist_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'verified', 'rejected')", name="ck_physiotherapist_profiles_status"
+        ),
+        CheckConstraint(
+            "review_method IN ('existing_account', 'seeded', 'manual')",
+            name="ck_physiotherapist_profiles_review_method",
+        ),
+        # A decision always says when and how it was made; a pending one has neither.
+        CheckConstraint(
+            "(status = 'pending') = (reviewed_at IS NULL AND review_method IS NULL)",
+            name="ck_physiotherapist_profiles_review_recorded",
+        ),
+        # Only accounts that existed before onboarding may have no registration.
+        CheckConstraint(
+            "(licence_number IS NOT NULL AND council IS NOT NULL) "
+            "OR COALESCE(review_method, '') IN ('existing_account', 'seeded')",
+            name="ck_physiotherapist_profiles_registration",
+        ),
+        CheckConstraint(
+            "review_note IS NULL OR char_length(review_note) BETWEEN 1 AND 500",
+            name="ck_physiotherapist_profiles_review_note_length",
+        ),
+        # One registration cannot be claimed by two accounts. A rejected claim
+        # does not count, so a false one cannot keep the real holder out.
+        Index(
+            "uq_physiotherapist_profiles_registration",
+            "council",
+            "licence_number",
+            unique=True,
+            postgresql_where=text("licence_number IS NOT NULL AND status <> 'rejected'"),
+        ),
+        # The admin's queue: oldest applications first.
+        Index("ix_physiotherapist_profiles_status", "status", "submitted_at"),
+    )
+
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    # The registration number as given by the physiotherapist, and the council
+    # that issued it by its short name in app/schemas.py COUNCILS ("AHPC").
+    licence_number: Mapped[str | None] = mapped_column(String(40))
+    council: Mapped[str | None] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # How the decision was made: "manual" when an admin checked the council's
+    # website, "existing_account" for accounts made before onboarding existed,
+    # "seeded" for the demo physiotherapist that app/seed.py creates.
+    # A new way to verify gets a new value here, not a new table.
+    review_method: Mapped[str | None] = mapped_column(String(20))
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Why it was rejected, shown to the physiotherapist.
+    review_note: Mapped[str | None] = mapped_column(Text)
+
+
 class ConsentRecord(Base):
     """A patient's explicit acknowledgment of one version of the advisory.
     Rows are only ever added: a new version of the wording gets a new row."""
@@ -364,7 +427,7 @@ class ExerciseSession(Base):
     reference_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("exercise_references.id"))
     # The production classifier when the session started, which judges every
     # repetition whatever scores the session: beside the patient's reference
-    # its verdict is kept as a second opinion (migration 0020). Empty when
+    # its verdict is kept as a second opinion (migration 0023). Empty when
     # the rule was in production.
     classifier_version: Mapped[str | None] = mapped_column(ForeignKey("scoring_models.version"))
     # Set when the session needs a physiotherapist's attention: a RED
@@ -378,6 +441,9 @@ class ExerciseSession(Base):
     # optional: empty means they chose not to answer, never 0.
     pain_before: Mapped[int | None] = mapped_column(SmallInteger)
     pain_after: Mapped[int | None] = mapped_column(SmallInteger)
+    # Repetitions the app counted but the API did not judge, because the
+    # camera was tracked too slowly to trust them (SCRUM-345).
+    slow_tracking_repetitions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     patient_note: Mapped[str | None] = mapped_column(String(500))
     # The physiotherapist's own note on the session.
     clinician_note: Mapped[str | None] = mapped_column(String(2000))
@@ -385,7 +451,7 @@ class ExerciseSession(Base):
     clinician_note_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # How long each repetition's feedback took to appear on the patient's
     # screen after the movement ended, in milliseconds, as the app measured
-    # it (US 3.4: within 300 ms). Empty when the app sent none (migration 0023).
+    # it (US 3.4: within 300 ms). Empty when the app sent none (migration 0026).
     feedback_ms: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
 
 
@@ -431,10 +497,10 @@ class SessionRepetition(Base):
     # session was judged against one.
     reference_distance: Mapped[float | None] = mapped_column(Float)
     # What the session's classifier (classifier_version) made of it, 0 to 1,
-    # whether or not it is what scores the session (migration 0020).
+    # whether or not it is what scores the session (migration 0023).
     classifier_probability: Mapped[float | None] = mapped_column(Float)
     # What the checks that are not validated yet would have said, for the
-    # physiotherapist only (app.severity.review, migration 0019).
+    # physiotherapist only (app.severity.review, migration 0022).
     review: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
 
 
@@ -473,7 +539,7 @@ class RepetitionLabel(Base):
     """A physiotherapist's own judgment of one repetition they watched: done
     correctly or not, how serious they would call it, and which checks were
     wrong. These are the expert labels the app is validated against on its
-    own patients (migration 0023): the severity agreement of US 3.4, the
+    own patients (migration 0026): the severity agreement of US 3.4, the
     accuracy of US 4.1 across sessions, and the evidence a review-only check
     needs before it is validated. One per repetition; the latest replaces the
     earlier one, and every change is in the audit log."""

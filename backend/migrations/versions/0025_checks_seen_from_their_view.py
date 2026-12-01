@@ -1,7 +1,7 @@
 """checks are only kept where the camera can see what they claim to measure
 
-Revision ID: 0022
-Revises: 0021
+Revision ID: 0025
+Revises: 0024
 Create Date: 2026-12-01
 
 The app films each exercise from one side (migration 0015), and some checks
@@ -23,7 +23,7 @@ cameras (separation of incorrect from correct, AUC, bootstrap 95% interval):
 - Squats, filmed from the front: back posture is a forward lean of the trunk,
   which cannot be seen from the front.
 
-These three were review-only already (migration 0019): no feedback, no
+These three were review-only already (migration 0022): no feedback, no
 pause. They are now removed from those exercises, so a physiotherapist is
 not shown numbers that measure something else, and the admin screen refuses
 a check that cannot be seen from the exercise's camera view (US 7.1). Each
@@ -40,15 +40,15 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "0022"
-down_revision: str | Sequence[str] | None = "0021"
+revision: str = "0025"
+down_revision: str | Sequence[str] | None = "0024"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 # The same as app.pose_features.CHECK_VIEW when this was written.
 CHECK_VIEW = {"knee_valgus": "front", "knee_forward": "side", "hip_sag": "side", "depth": "side"}
 
-# What is removed from the shipped exercises, as migration 0019 left it, so a
+# What is removed from the shipped exercises, as migration 0022 left it, so a
 # downgrade can put it back.
 REMOVED = {
     "leg-lunge": [

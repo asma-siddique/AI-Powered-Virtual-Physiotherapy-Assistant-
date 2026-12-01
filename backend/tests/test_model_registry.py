@@ -167,7 +167,7 @@ def test_the_rule_is_the_production_model_until_something_is_promoted(admin):
 
     assert registry["production"] == scoring.VERSION
     # Beside it, the reference model that judges patients with a reference
-    # (migration 0021).
+    # (migration 0024).
     assert registry["reference_production"] == personal.VERSION
     assert sorted((m["version"], m["kind"], m["status"]) for m in registry["models"]) == [
         (personal.VERSION, "reference", "production"),
@@ -451,7 +451,7 @@ def test_evaluations_and_decisions_can_never_be_changed_or_deleted(admin, db):
         with pytest.raises(DBAPIError, match="append-only"):
             db.execute(text(statement))
         db.rollback()
-    # Its own, the rule's on the same set, and personal-2's (migration 0021).
+    # Its own, the rule's on the same set, and personal-2's (migration 0024).
     assert len(db.execute(select(ModelEvaluation)).scalars().all()) == 3
     assert len(db.execute(select(ModelPromotion)).scalars().all()) == 1
 
@@ -715,7 +715,7 @@ def test_the_forward_pass_matches_a_hand_worked_network():
     assert model.probability_correct(values, np.ones_like(values), "push-ups") is None
 
 
-# --- The reference model (migration 0021) ----------------------------------------
+# --- The reference model (migration 0024) ----------------------------------------
 
 
 def reference_package(

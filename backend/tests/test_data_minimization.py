@@ -14,10 +14,12 @@ to see the measured numbers.
 import uuid
 
 import numpy as np
-from sqlalchemy import text
+from sqlalchemy import select, text
 
-from app import personal
+from app import disclaimer, personal, pose, severity
 from app.exercise_schemas import PlanItemIn
+from app.models import ExerciseSession, ExerciseTemplate, Role, SessionRepetition
+from tests.conftest import SEEDED_TEMPLATES, bearer, sign_in
 from tests.test_repetitions import Arm
 from tests.test_sessions import SESSIONS
 
@@ -37,14 +39,20 @@ def upper_limit(model, field: str) -> int:
 
 
 def stored_bytes(db, session_id: str) -> tuple[int, list[int]]:
-    """Bytes stored for one session's own row and for each of its repetitions."""
+    """Bytes stored for one session's own row and for each of its repetitions,
+    in the order they were done (without ORDER BY, PostgreSQL may return them
+    in any order, and "the first ten" would not be)."""
     key = {"id": uuid.UUID(session_id)}
     session = db.execute(
         text("SELECT pg_column_size(s.*) FROM exercise_sessions s WHERE s.id = :id"), key
     ).scalar_one()
     repetitions = list(
         db.execute(
-            text("SELECT pg_column_size(r.*) FROM session_repetitions r WHERE r.session_id = :id"), key
+            text(
+                "SELECT pg_column_size(r.*) FROM session_repetitions r WHERE r.session_id = :id "
+                "ORDER BY r.set_number, r.rep_number"
+            ),
+            key,
         ).scalars()
     )
     return session, repetitions
@@ -170,3 +178,184 @@ def test_the_largest_session_with_its_kept_angles_still_fits_under_500_kb(client
 
     assert with_angles > without  # the angles really are kept
     assert projected < LIMIT_BYTES
+
+
+# --- Nothing but measurements is accepted (SCRUM-303) ---------------------------
+
+PICTURE = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHR"
+
+
+def test_a_picture_sent_with_a_repetition_is_refused(client, make, db):
+    arm = Arm(client, make)
+    body = {
+        "client_key": str(uuid.uuid4()),
+        "set_number": 1,
+        "rep_number": 1,
+        "started_ms": 3000,
+        "ended_ms": 5400,
+        "measures": {"trunk_lean": 1.0, "elbow_bend": 2.0},
+        "snapshot": PICTURE,
+    }
+    response = client.post(f"{SESSIONS}/{arm.session_id}/repetitions", json=body, headers=arm.headers)
+
+    assert response.status_code == 422
+    assert "snapshot" in response.text
+    assert db.execute(text("SELECT count(*) FROM session_repetitions")).scalar_one() == 0
+
+
+def test_a_picture_sent_with_the_camera_check_or_a_pain_rating_is_refused(client, make):
+    arm = Arm(client, make)
+    started = client.post(
+        SESSIONS,
+        json={
+            "plan_exercise_id": arm.plan["items"][0]["id"],
+            "precheck": {"brightness": 0.5, "held_ms": 1800, "visibility": {}, "frame": PICTURE},
+        },
+        headers=arm.headers,
+    )
+    assert started.status_code == 422
+    assert "frame" in started.text
+
+    pain = client.put(
+        f"{SESSIONS}/{arm.session_id}/pain",
+        json={"moment": "before", "score": 3, "photo": PICTURE},
+        headers=arm.headers,
+    )
+    assert pain.status_code == 422
+
+
+# --- What is kept is enough to explain a score later (SCRUM-304) ----------------
+
+
+def test_every_stored_repetition_reproduces_its_recorded_tier(client, make, db):
+    arm = Arm(client, make)
+    # One of each: clean, INFO, AMBER, and one check not measured.
+    sent = [
+        {"trunk_lean": 1.0, "elbow_bend": 2.0},
+        {"trunk_lean": 6.0, "elbow_bend": 2.0},
+        {"trunk_lean": 1.0, "elbow_bend": 40.0},
+        {"trunk_lean": None, "elbow_bend": 30.0},
+    ]
+    for number, measures in enumerate(sent, start=1):
+        response = arm.rep(number, **measures)
+        assert response.status_code == 201, response.text
+
+    session = db.get(ExerciseSession, uuid.UUID(arm.session_id))
+    rows = (
+        db.execute(select(SessionRepetition).where(SessionRepetition.session_id == session.id))
+        .scalars()
+        .all()
+    )
+    assert len(rows) == len(sent)
+    # Only what was stored: the repetition's measures and the session's own
+    # copy of the thresholds. Editing the exercise afterwards changes neither.
+    for row in rows:
+        tier, feedback, _ = severity.classify(row.measures, session.checks)
+        assert (tier, feedback) == (row.tier, row.feedback)
+    assert {row.tier for row in rows} >= {"ok", "info", "amber"}
+
+
+# --- Every exercise, typical and largest prescription (SCRUM-305) ---------------
+
+TYPICAL = (3, 10)
+
+
+def projected(sizes: tuple[int, int, int], sets: int, reps: int) -> int:
+    """Bytes of a whole session of sets x reps: its own row, the first
+    repetitions with their angles kept, the rest without."""
+    session, with_angles, without = sizes
+    count = sets * reps
+    kept = min(count, personal.STORED_SERIES)
+    return session + kept * with_angles + (count - kept) * without
+
+
+def heavy_measures(checks: list[dict]) -> dict[str, float]:
+    """Every check at AMBER, below any RED, so no repetition pauses the
+    session and each carries the most feedback it can without one."""
+    values = {}
+    for check in checks:
+        red = check.get("red")
+        values[check["key"]] = (check["amber"] + red) / 2 if red is not None else check["amber"] + 1
+    return values
+
+
+def test_every_exercise_fits_under_500_kb_at_typical_and_largest_prescriptions(client, make, db):
+    max_sets = upper_limit(PlanItemIn, "sets")
+    max_reps = upper_limit(PlanItemIn, "reps")
+    physio = make.account(Role.physiotherapist)
+    physio_headers = bearer(sign_in(client, physio))
+    # The five exercises exactly as the migrations ship them, with their
+    # real checks and thresholds.
+    templates = [ExerciseTemplate(**row) for row in SEEDED_TEMPLATES]
+    db.add_all(templates)
+    db.commit()
+    assert len(templates) == 5
+    noise = np.random.default_rng(5).uniform(0, 180, size=(personal.STEPS * 3, len(personal.CHANNELS)))
+    frames = noise.round(1).tolist()
+    table = []
+    for template in sorted(templates, key=lambda t: t.slug):
+        patient = make.patient_of(physio)
+        headers = bearer(sign_in(client, patient))
+        consent = client.post(
+            "/api/v1/patient/consent",
+            json={"version": disclaimer.CURRENT_VERSION, "acknowledged": True},
+            headers=headers,
+        )
+        assert consent.status_code == 201, consent.text
+        plan = client.post(
+            f"/api/v1/physio/patients/{patient.id}/plans",
+            json={"name": "Size", "items": [{"exercise_id": str(template.id), "sets": 3, "reps": 10}]},
+            headers=physio_headers,
+        )
+        assert plan.status_code == 201, plan.text
+        landmarks = pose.required_landmarks(
+            template.target_joints, [c["key"] for c in template.checks], template.slug
+        )
+        started = client.post(
+            SESSIONS,
+            json={
+                "plan_exercise_id": plan.json()["items"][0]["id"],
+                "precheck": {
+                    "brightness": 0.6,
+                    "held_ms": 1800,
+                    "visibility": dict.fromkeys(landmarks, 0.93),
+                    "shoulder_ratio": 0.7 if template.camera_view == "front" else 0.2,
+                },
+            },
+            headers=headers,
+        )
+        assert started.status_code == 201, (template.slug, started.text)
+        session_id = started.json()["id"]
+        measures = heavy_measures(template.checks)
+        # The first repetitions keep their angles (app.personal); two more show
+        # what a repetition without them costs.
+        for index in range(personal.STORED_SERIES + 2):
+            set_number, rep_number = divmod(index, 10)
+            body = {
+                "client_key": str(uuid.uuid4()),
+                "set_number": set_number + 1,
+                "rep_number": rep_number + 1,
+                "started_ms": (index + 1) * 3000,
+                "ended_ms": (index + 1) * 3000 + 2400,
+                "measures": measures,
+                "frames": frames,
+            }
+            response = client.post(f"{SESSIONS}/{session_id}/repetitions", json=body, headers=headers)
+            assert response.status_code == 201, (template.slug, response.text)
+            assert response.json()["pause"] is None, template.slug
+
+        session, repetitions = stored_bytes(db, session_id)
+        with_angles = max(repetitions[: personal.STORED_SERIES])
+        without = max(repetitions[personal.STORED_SERIES :])
+
+        sizes = (session, with_angles, without)
+        typical, largest = projected(sizes, *TYPICAL), projected(sizes, max_sets, max_reps)
+        table.append((template.slug, len(template.checks), with_angles, without, typical, largest))
+        assert largest < LIMIT_BYTES, template.slug
+
+    print(
+        f"\n{'exercise':<16}{'checks':>7}{'rep+angles':>12}{'rep':>7}"
+        f"{'3x10 (B)':>11}{f'{max_sets}x{max_reps} (B)':>13}"
+    )
+    for slug, checks, kept, plain, typical, largest in table:
+        print(f"{slug:<16}{checks:>7}{kept:>12,}{plain:>7,}{typical:>11,}{largest:>13,}")

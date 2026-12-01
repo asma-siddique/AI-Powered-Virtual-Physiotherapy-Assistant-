@@ -214,12 +214,19 @@ def test_the_app_cannot_send_a_verdict_of_its_own(arm, db):
         "started_ms": 0,
         "ended_ms": 2000,
         "measures": {"trunk_lean": 30, "elbow_bend": 0},
-        # Ignored: the server decides.
+        # Refused: the server decides, and a device sends measurements only.
         "tier": "ok",
         "session_status": "active",
     }
     response = arm.client.post(f"{SESSIONS}/{arm.session_id}/repetitions", json=body, headers=arm.headers)
 
+    assert response.status_code == 422
+    assert {"tier", "session_status"} <= {error["loc"][-1] for error in response.json()["detail"]}
+    assert stored(db) == []
+
+    # Without them, the same measurements get the server's own verdict.
+    del body["tier"], body["session_status"]
+    response = arm.client.post(f"{SESSIONS}/{arm.session_id}/repetitions", json=body, headers=arm.headers)
     assert response.status_code == 201
     assert (response.json()["tier"], response.json()["session_status"]) == ("red", "paused")
 
@@ -516,7 +523,7 @@ def test_changing_the_thresholds_afterwards_does_not_change_this_session(arm, db
     assert arm.session()["checks"][0]["red"] == 20
 
 
-# --- Review-only checks (migration 0019) ------------------------------------------
+# --- Review-only checks (migration 0022) ------------------------------------------
 
 
 def _review_only(arm: Arm, db, check: dict) -> None:
@@ -566,7 +573,7 @@ def test_what_review_only_checks_would_have_said_is_for_staff_only(arm, db):
 
 
 def test_the_migration_validates_only_checks_the_data_supports():
-    module = _load_migration("0019_review_only_checks")
+    module = _load_migration("0022_review_only_checks")
     learned_trunk = {**TRUNK, "info": 17.0, "amber": 19.0, "red": 21.0}
 
     assert module._marked("leg-abduction", learned_trunk)["validated"] is True
@@ -580,3 +587,89 @@ def test_the_migration_validates_only_checks_the_data_supports():
     )
     assert module._marked("wall-sit", TRUNK) == {**TRUNK, "validated": False, "validation_note": None}
     assert sum(len(v) for v in module.VALIDATED.values()) == 4
+    # The team's advisory squat valgus (migration 0020) keeps its evidence.
+    squat = {**TRUNK, "key": "knee_valgus", "info": 3.0, "amber": 5.0, "red": None}
+    marked = module._marked("squats", squat)
+    assert marked["validated"] is True and "Advisory only" in marked["validation_note"]
+    assert module._marked("squats", {**squat, "red": 10.0})["validated"] is True
+    # Every note fits where the API keeps it.
+    for slug, checks in module.VALIDATED.items():
+        for key, (levels, _, _) in checks.items():
+            check = {**TRUNK, "key": key, "info": levels[0], "amber": levels[1], "red": levels[2]}
+            assert len(module._marked(slug, check)["validation_note"]) <= 200
+    assert len(marked["validation_note"]) <= 200
+
+
+# --- Tracking too slow to trust (SCRUM-345) -------------------------------------
+
+
+def tracked(arm: Arm, number: int, frame_rate: float | None, **measures):
+    body = {
+        "client_key": str(uuid.uuid4()),
+        "set_number": 1,
+        "rep_number": number,
+        "started_ms": number * 3000,
+        "ended_ms": number * 3000 + 2400,
+        "measures": {"trunk_lean": 1.0, "elbow_bend": 2.0, **measures},
+    }
+    if frame_rate is not None:
+        body["frame_rate"] = frame_rate
+    return arm.client.post(f"{SESSIONS}/{arm.session_id}/repetitions", json=body, headers=arm.headers)
+
+
+def test_a_repetition_tracked_too_slowly_is_not_judged_and_the_session_says_so(arm, db):
+    # Even a RED-level reading: from 4 frames a second it cannot be trusted
+    # either way, so it neither scores nor pauses.
+    response = tracked(arm, 1, 4.0, trunk_lean=30.0)
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "tracking_too_slow"
+    assert (detail["frame_rate"], detail["min_frame_rate"]) == (4.0, pose.MIN_FRAME_RATE)
+    assert "faster device" in detail["message"]
+    assert stored(db) == []
+    session = arm.session()
+    assert (session["status"], session["slow_tracking_repetitions"]) == ("active", 1)
+
+    # Tracked fast enough again, the same repetition number is judged as usual.
+    again = tracked(arm, 1, 24.0)
+    assert again.status_code == 201, again.text
+    assert arm.session()["slow_tracking_repetitions"] == 1
+
+
+@pytest.mark.parametrize("frame_rate", [pose.MIN_FRAME_RATE, 30.0, None])
+def test_a_repetition_tracked_fast_enough_or_by_an_older_app_is_judged(arm, db, frame_rate):
+    response = tracked(arm, 1, frame_rate)
+
+    assert response.status_code == 201, response.text
+    assert len(stored(db)) == 1
+    assert arm.session()["slow_tracking_repetitions"] == 0
+
+
+def test_the_mark_stays_with_the_session_in_its_history(arm, db):
+    assert tracked(arm, 1, 3.0).status_code == 422
+    assert tracked(arm, 1, 25.0).status_code == 201
+    assert arm.client.post(f"{SESSIONS}/{arm.session_id}/end", headers=arm.headers).status_code == 200
+
+    (brief,) = arm.client.get(SESSIONS, headers=arm.headers).json()
+    assert brief["slow_tracking_repetitions"] == 1
+    # The score covers only what was judged: the one repetition tracked well.
+    assert (brief["totals"]["repetitions"], brief["form_score"]) == (1, 100)
+
+
+def test_the_app_is_told_the_minimum_frame_rate(arm):
+    item = arm.plan["items"][0]["id"]
+    required = arm.client.get(f"/api/v1/patient/plan/items/{item}/precheck", headers=arm.headers).json()
+    assert required["min_frame_rate"] == pose.MIN_FRAME_RATE
+
+
+def test_the_minimum_frame_rate_keeps_peaks_within_a_few_degrees():
+    """The study behind MIN_FRAME_RATE (docs/slow-tracking.md): at the
+    minimum, a peak is under-read by under 3 degrees; at 4 frames a second,
+    by over 10."""
+    from app import camera_study
+
+    at_minimum = camera_study.frame_rate_study(pose.MIN_FRAME_RATE)
+    too_slow = camera_study.frame_rate_study(4)
+    assert max(at_minimum) < 3.0
+    assert max(too_slow) > 10.0

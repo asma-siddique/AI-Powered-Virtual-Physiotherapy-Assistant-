@@ -7,7 +7,7 @@ thresholds later never changes how a stored repetition was judged.
 
 Only a validated check speaks to the patient: one whose thresholds REHAB24-6
 showed to tell incorrect repetitions from correct ones, or that a
-physiotherapist has reviewed (migration 0019). A check that is not validated
+physiotherapist has reviewed (migration 0022). A check that is not validated
 yet is still measured and stored, and what it would have said is kept for the
 physiotherapist (review), but it never sets the tier, never gives feedback and
 never pauses a session: a number nobody has shown to be right must not decide

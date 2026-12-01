@@ -115,6 +115,9 @@ def requirements(db: Session, patient: Account, item_id: uuid.UUID) -> PrecheckR
         camera_view=template.camera_view,
         front_min_ratio=pose.FRONT_MIN_RATIO,
         side_max_ratio=pose.SIDE_MAX_RATIO,
+        min_trunk_size=pose.MIN_TRUNK_SIZE,
+        max_centre_offset=pose.max_centre_offset(template.slug),
+        min_frame_rate=pose.MIN_FRAME_RATE,
     )
 
 
@@ -331,6 +334,7 @@ def brief(db: Session, session: ExerciseSession, template: ExerciseTemplate) -> 
         pain_before=session.pain_before,
         pain_after=session.pain_after,
         has_notes=bool(session.patient_note or session.clinician_note),
+        slow_tracking_repetitions=session.slow_tracking_repetitions or 0,
     )
 
 
@@ -470,6 +474,7 @@ def to_out(db: Session, session: ExerciseSession) -> SessionOut:
         pause=_pause(db, session),
         series=_series(db, session),
         summary=summary(db, session),
+        slow_tracking_repetitions=session.slow_tracking_repetitions or 0,
     )
 
 
@@ -509,6 +514,9 @@ def start(
         held_ms=evidence.held_ms,
         view=template.camera_view,
         shoulder_ratio=evidence.shoulder_ratio,
+        trunk_size=evidence.trunk_size,
+        centre_offset=evidence.centre_offset,
+        exercise_slug=template.slug,
     )
     if problems:
         # No session row is written, so nothing can ever be scored against a
@@ -738,7 +746,7 @@ def _judge(db: Session, session: ExerciseSession, sent: RepetitionIn) -> _Judged
             judged.series = personal.encode(values, mask)
 
     # The classifier judges every repetition its channels were sent for,
-    # whatever scores the session (a session started before migration 0020
+    # whatever scores the session (a session started before migration 0023
     # names it only as its scorer).
     classifier_version = session.classifier_version or session.scoring_version
     model = model_registry.classifier_of(db, classifier_version)
@@ -826,6 +834,21 @@ def record_repetition(
             "measures_incomplete",
             "A measurement is missing for " + ", ".join(missing) + ".",
             missing=missing,
+        )
+
+    if sent.frame_rate is not None and sent.frame_rate < pose.MIN_FRAME_RATE:
+        # Too few frames to trust the worst values or the counting: nothing is
+        # judged or stored, so no score is made from it, but the session keeps
+        # a mark that it happened.
+        session.slow_tracking_repetitions = (session.slow_tracking_repetitions or 0) + 1
+        db.commit()
+        raise errors.ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "tracking_too_slow",
+            "Your device could not follow you closely enough, so that repetition was not scored. "
+            "Close other apps and browser tabs, or use a faster device.",
+            frame_rate=round(sent.frame_rate, 1),
+            min_frame_rate=pose.MIN_FRAME_RATE,
         )
 
     tier, feedback, _ = severity.classify(sent.measures, session.checks)

@@ -1,7 +1,7 @@
 """the classifier's verdict is kept beside the patient's reference
 
-Revision ID: 0020
-Revises: 0019
+Revision ID: 0023
+Revises: 0022
 Create Date: 2026-12-01
 
 The safety tiers, the classifier and the patient's reference are three
@@ -19,8 +19,8 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0020"
-down_revision: Union[str, Sequence[str], None] = "0019"
+revision: str = "0023"
+down_revision: Union[str, Sequence[str], None] = "0022"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

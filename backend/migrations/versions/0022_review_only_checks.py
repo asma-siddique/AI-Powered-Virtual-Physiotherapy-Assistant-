@@ -1,7 +1,7 @@
 """review-only checks: only a validated check speaks to the patient
 
-Revision ID: 0019
-Revises: 0018
+Revision ID: 0022
+Revises: 0021
 Create Date: 2026-12-01
 
 REHAB24-6 shows a measurable difference between correct and incorrect
@@ -16,8 +16,9 @@ the patient no feedback and never pause a session until a physiotherapist
 has reviewed them and an admin marks them validated (US 7.1).
 
 A shipped check is only marked validated when its thresholds are still
-exactly the learned ones: an admin's own numbers are not what the evidence is
-about. Every other check, in every exercise, starts review-only. Each changed
+exactly the learned ones (or, for squat knee valgus, the team's advisory
+version of them, migration 0020): an admin's own numbers are not what the
+evidence is about. Every other check, in every exercise, starts review-only. Each changed
 exercise gets a new version, so sessions already recorded keep the checks
 they were judged against (they were all judged as validated then).
 
@@ -31,14 +32,15 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0019"
-down_revision: Union[str, Sequence[str], None] = "0018"
+revision: str = "0022"
+down_revision: Union[str, Sequence[str], None] = "0021"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# At most 200 characters, like every validation note (app.exercise_schemas).
 _EVIDENCE = (
-    "REHAB24-6, filmed the app's way, 8 non-test subjects: tells incorrect from correct "
-    "repetitions, AUC {auc} (95% interval {low} to {high}); thresholds learned (migration 0017)."
+    "REHAB24-6, app's camera view, 8 non-test subjects: separates incorrect from correct, "
+    "AUC {auc} (95% CI {low}-{high}). Learned thresholds (migration 0017)."
 )
 
 # slug -> check key -> (learned [INFO, AMBER, RED], AUC, interval)
@@ -54,6 +56,11 @@ VALIDATED = {
         "knee_valgus": ([3.0, 5.0, 10.0], 0.714, (0.584, 0.836)),
     },
 }
+# The team's own decision (migration 0020, 1 Dec 2026): squat knee valgus is
+# advisory, its RED removed because a squat turned slightly from the camera
+# reads as valgus that is not there. The same evidence validates what is left
+# of it: it warns, and never pauses.
+ALSO_VALIDATED = {("squats", "knee_valgus"): [3.0, 5.0, None]}
 
 _templates = sa.table(
     "exercise_templates",
@@ -67,9 +74,11 @@ _templates = sa.table(
 def _marked(slug: str, check: dict) -> dict:
     found = VALIDATED.get(slug, {}).get(check["key"])
     levels = [check["info"], check["amber"], check.get("red")]
-    if found is not None and levels == found[0]:
+    if found is not None and levels in (found[0], ALSO_VALIDATED.get((slug, check["key"]))):
         auc, (low, high) = found[1], found[2]
         note = _EVIDENCE.format(auc=auc, low=low, high=high)
+        if levels != found[0]:
+            note += " Advisory only, no RED (migration 0020)."
         return {**check, "validated": True, "validation_note": note}
     return {**check, "validated": False, "validation_note": None}
 

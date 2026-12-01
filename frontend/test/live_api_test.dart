@@ -483,7 +483,7 @@ void main() {
             : c.validationNote,
       };
       final shippedChecks = [for (final c in armTemplate.checks) checkJson(c)];
-      // Arm Abduction's checks are review-only (migration 0019): they would
+      // Arm Abduction's checks are review-only (migration 0022): they would
       // say nothing to the patient. The test validates them for its run.
       expect(armTemplate.checks.every((c) => !c.validated), isTrue);
       await library.update(armTemplate.id, {
@@ -1140,7 +1140,7 @@ void main() {
 
       // Something always scores sessions, and exactly one thing does; beside
       // it, exactly one reference model judges patients with a reference
-      // (migration 0021).
+      // (migration 0024).
       final registry = await models.registry();
       expect(registry.current.version, registry.production);
       expect(

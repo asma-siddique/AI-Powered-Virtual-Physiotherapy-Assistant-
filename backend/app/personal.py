@@ -23,7 +23,7 @@ is correct up to its exercise's cut.
 Channels, spreads and cuts were all learned on the 8 non-test subjects of
 REHAB24-6 and scored once on the 2 test subjects (ml/rehab/personal.py). They
 are a model like any other and live in the model registry (kind "reference",
-migration 0021): registered with their held-out evaluation, promoted only
+migration 0024): registered with their held-out evaluation, promoted only
 through the same gate as a classifier, and rolled back without deploying code
 (US 4.3). A session keeps the version it started with. Here are only the
 calculations; the numbers come with each call.
@@ -40,7 +40,7 @@ import numpy as np
 
 from app.classifier import ANGLE_SCALE, resample
 
-# The reference model shipped with migration 0021. Which one judges a session
+# The reference model shipped with migration 0024. Which one judges a session
 # is the registry's production reference model, not this name.
 VERSION = "personal-2"
 
