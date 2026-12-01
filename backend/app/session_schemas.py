@@ -200,6 +200,74 @@ class RepetitionOut(BaseModel):
     judged_correct: bool | None = None
 
 
+class ReviewItem(BaseModel):
+    """What a check that is not validated yet would have said (app.severity
+    .review). Shown to physiotherapists only: it never reaches the patient."""
+
+    check: str
+    label: str
+    # info | amber | red
+    would_be: str
+    value: float
+    unit: str = "degrees"
+
+
+class RepetitionLabelIn(BaseModel):
+    """A physiotherapist's own judgment of a repetition they watched."""
+
+    correct: bool
+    # The tier they would give it; None when they would rather not say.
+    tier: Literal["ok", "info", "amber", "red"] | None = None
+    # The checks they saw go wrong, by key.
+    wrong_checks: list[str] = Field(default=[], max_length=8)
+    note: str | None = Field(default=None, max_length=300)
+
+
+class RepetitionLabelOut(BaseModel):
+    correct: bool
+    tier: str | None
+    wrong_checks: list[str]
+    note: str | None
+    labelled_by: PersonRef
+    updated_at: datetime
+
+
+class FeedbackLatency(BaseModel):
+    """How quickly feedback appeared on the patient's screen after the
+    movement ended, as the app measured it (US 3.4: within 300 ms)."""
+
+    count: int
+    median_ms: int
+    p95_ms: int
+    max_ms: int
+    # The share of repetitions whose feedback appeared within the target.
+    within_target: float
+    target_ms: int
+
+
+class SessionEndIn(BaseModel):
+    """What the app measured during the session that only it can: how many
+    milliseconds each repetition's feedback took to appear."""
+
+    feedback_ms: list[int] = Field(default=[], max_length=500)
+
+    @field_validator("feedback_ms")
+    @classmethod
+    def _plausible(cls, value: list[int]) -> list[int]:
+        if any(not 0 <= ms <= 60_000 for ms in value):
+            raise ValueError("Each time must be between 0 and 60000 milliseconds.")
+        return value
+
+
+class ValidationSummary(BaseModel):
+    """How much of the app's own validation data there is so far."""
+
+    labelled_repetitions: int
+    labelled_patients: int
+    timed_sessions: int
+    feedback: FeedbackLatency | None
+
+
 class Acknowledge(BaseModel):
     repetition_id: uuid.UUID
 
@@ -212,6 +280,11 @@ class PreviousSession(BaseModel):
     repetitions: int
     # None when that session had nothing to score.
     form_score: int | None
+    # What produced its score.
+    scoring_version: str | None = None
+    # Whether its score can be compared with this one: only when both were
+    # produced the same way (same model, same reference).
+    comparable: bool = True
 
 
 class SessionSummary(BaseModel):
@@ -224,11 +297,17 @@ class SessionSummary(BaseModel):
     form_score: int | None
     # How many repetitions the score is based on.
     scored_repetitions: int
-    # Which rule or model produced the score.
+    # Which rule or model produced the score, and the patient's reference it
+    # was judged against, if any.
     scoring_version: str | None
+    reference_id: uuid.UUID | None = None
     previous: PreviousSession | None
-    # This score minus the previous one; None when either is missing.
+    # This score minus the previous one; None when either is missing or the
+    # two were scored differently (a different model or reference): such a
+    # difference would say more about the scorer than about the patient.
     score_change: int | None
+    # Why the two are not compared, when they are not.
+    comparison_note: str | None = None
 
 
 class SessionBrief(BaseModel):
@@ -248,6 +327,10 @@ class SessionBrief(BaseModel):
     totals: SessionTotals
     form_score: int | None
     scoring_version: str | None
+    # Judged against the patient's own reference (reference_id) rather than
+    # by the model that scores everyone else.
+    judged_against_reference: bool = False
+    reference_id: uuid.UUID | None = None
     # red | low_score; empty when the session was not flagged.
     flag_reasons: list[str]
     reviewed_at: datetime | None
@@ -296,6 +379,15 @@ class RepetitionDetail(BaseModel):
     reference_distance: float | None = None
     # Whether the session's scorer judged it done correctly; None when none did.
     judged_correct: bool | None = None
+    # What the session's classifier made of it, whatever scored the session:
+    # beside a reference, a second opinion. None when no classifier judged it.
+    classifier_probability: float | None = None
+    classifier_correct: bool | None = None
+    # What the checks that are not validated yet would have said. For
+    # physiotherapists only: empty for the patient.
+    review: list[ReviewItem] = []
+    # A physiotherapist's own label of it. For physiotherapists only.
+    label: RepetitionLabelOut | None = None
 
 
 class SessionDetail(SessionBrief):
@@ -308,6 +400,11 @@ class SessionDetail(SessionBrief):
     repetitions: list[RepetitionDetail]
     # The exercise can be judged against a patient's own reference.
     reference_supported: bool = False
+    # The production classifier when the session started, which judged every
+    # repetition beside whatever scored the session.
+    classifier_version: str | None = None
+    # How quickly feedback appeared, when the app measured it.
+    feedback_latency: FeedbackLatency | None = None
     patient_note: str | None = None
     clinician_note: str | None = None
     clinician_note_at: datetime | None = None

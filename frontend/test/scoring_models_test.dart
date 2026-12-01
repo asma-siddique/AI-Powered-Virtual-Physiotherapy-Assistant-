@@ -3,6 +3,8 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:physioai/features/session/session_records.dart';
+import 'package:physioai/core/files/file_saver.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:physioai/core/api/api_exception.dart';
 import 'package:physioai/core/files/file_picker.dart';
@@ -39,6 +41,15 @@ ScoringModel rule({
   evaluations: evaluations,
 );
 
+ScoringModel reference(String version, {String status = 'candidate'}) =>
+    ScoringModel(
+      version: version,
+      kind: 'reference',
+      status: status,
+      registeredAt: DateTime(2026, 11, 25),
+      evaluations: [evaluation(0.835)],
+    );
+
 ScoringModel classifier({
   String status = 'candidate',
   double agreement = 0.91,
@@ -67,7 +78,13 @@ class FakeScoringModelsRepository implements ScoringModelsRepository {
   final rolledBack = <({String reason, String? to})>[];
 
   ScoringRegistry get _registry => ScoringRegistry(
-    production: models.firstWhere((m) => m.isProduction).version,
+    production: models
+        .firstWhere((m) => m.isProduction && !m.isReference)
+        .version,
+    referenceProduction: models
+        .where((m) => m.isProduction && m.isReference)
+        .firstOrNull
+        ?.version,
     models: models,
     history: history,
   );
@@ -85,12 +102,17 @@ class FakeScoringModelsRepository implements ScoringModelsRepository {
   );
 
   void _makeProduction(String version, String action, String reason) {
-    final previous = _registry.production;
+    final reference = models
+        .firstWhere((m) => m.version == version)
+        .isReference;
+    final previous = reference
+        ? _registry.referenceProduction
+        : _registry.production;
     models = [
       for (final model in models)
         if (model.version == version)
           _as(model, 'production')
-        else if (model.isProduction)
+        else if (model.isProduction && model.isReference == reference)
           _as(model, 'retired')
         else
           model,
@@ -134,6 +156,20 @@ class FakeScoringModelsRepository implements ScoringModelsRepository {
     return _registry;
   }
 
+  ValidationSummary validation = const ValidationSummary();
+  String exported = '{"format": 1, "repetitions": [], "sessions": []}';
+  int exports = 0;
+
+  @override
+  Future<ValidationSummary> validationSummary() async => validation;
+
+  @override
+  Future<String> exportValidation() async {
+    if (failure != null) throw failure!;
+    exports++;
+    return exported;
+  }
+
   @override
   Future<ScoringRegistry> rollback(String reason, {String? toVersion}) async {
     if (failure != null) throw failure!;
@@ -152,6 +188,7 @@ Future<FakeScoringModelsRepository> openModels(
   WidgetTester tester, {
   FakeScoringModelsRepository? models,
   TextFilePicker? picker,
+  FileSaver? saver,
 }) async {
   final repository = models ?? FakeScoringModelsRepository([rule()]);
   await pumpApp(
@@ -159,6 +196,7 @@ Future<FakeScoringModelsRepository> openModels(
     auth: FakeAuthRepository(saved: user(UserRole.admin, 'Alex Morgan')),
     models: repository,
     picker: picker,
+    saver: saver,
   );
   await tester.tap(find.text('Scoring Models'));
   await tester.pumpAndSettle();
@@ -300,6 +338,128 @@ void main() {
     expect(find.textContaining('registered as a candidate'), findsOneWidget);
     expect(find.byKey(const Key('promote-$cnn')), findsOneWidget);
     expect(productionShown(tester), 'rules-1');
+  });
+
+  testWidgets('a reference model is registered without weights', (
+    tester,
+  ) async {
+    final registration = {
+      'record': {'model_version': 'personal-3', 'kind': 'reference'},
+      'splits': '{}',
+    };
+    final models = await openModels(
+      tester,
+      picker: picking(jsonEncode(registration)),
+    );
+
+    await tapKey(tester, 'register-model');
+
+    expect(models.registered, [registration]);
+  });
+
+  testWidgets('a classifier file without weights is never sent', (
+    tester,
+  ) async {
+    final models = await openModels(
+      tester,
+      picker: picking(
+        jsonEncode({
+          'record': {'model_version': cnn},
+          'splits': '{}',
+        }),
+      ),
+    );
+
+    await tapKey(tester, 'register-model');
+
+    expect(models.registered, isEmpty);
+    expect(find.textContaining('has no weights'), findsOneWidget);
+  });
+
+  testWidgets('the reference model has its own card and its own rollback', (
+    tester,
+  ) async {
+    final repository = FakeScoringModelsRepository([
+      rule(),
+      reference('personal-3', status: 'production'),
+      reference('personal-2', status: 'retired'),
+    ]);
+    repository.history.add(
+      ModelDecision(
+        action: 'promote',
+        modelVersion: 'personal-3',
+        previousVersion: 'personal-2',
+        reason: 'Better on the same held-out people.',
+        decidedBy: 'Alex Morgan',
+        createdAt: DateTime(2026, 12, 1),
+      ),
+    );
+    await openModels(tester, models: repository);
+
+    String referenceShown() => tester
+        .widget<Text>(find.byKey(const Key('reference-production-version')))
+        .data!;
+    expect(referenceShown(), 'personal-3');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('reference-production')),
+        matching: find.textContaining('83.5% agreement'),
+      ),
+      findsOneWidget,
+    );
+    // Nothing to roll back for the rule; the reference has its own button.
+    expect(find.byKey(const Key('roll-back')), findsNothing);
+
+    await tapKey(tester, 'roll-back-reference');
+    expect(
+      find.textContaining('Patients with a reference are judged'),
+      findsOne,
+    );
+    await decide(tester, 'Judged too harshly in clinic.');
+
+    expect(repository.rolledBack.single.to, 'personal-2');
+    expect(referenceShown(), 'personal-2');
+    expect(productionShown(tester), 'rules-1');
+  });
+
+  testWidgets('the validation data is counted and exported without names', (
+    tester,
+  ) async {
+    final saved = <({String name, String text, String type})>[];
+    final repository = FakeScoringModelsRepository([rule()])
+      ..validation = const ValidationSummary(
+        labelledRepetitions: 42,
+        labelledPatients: 3,
+        timedSessions: 5,
+        feedback: FeedbackLatency(
+          count: 60,
+          medianMs: 140,
+          p95Ms: 280,
+          maxMs: 410,
+          withinTarget: 0.97,
+        ),
+      );
+    await openModels(
+      tester,
+      models: repository,
+      saver: (bytes, name, type) async =>
+          saved.add((name: name, text: utf8.decode(bytes), type: type)),
+    );
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('validation-counts'))).data,
+      '42 labelled repetitions of 3 patients; 5 timed sessions. Feedback '
+      'appeared within 300 ms for 97% of 60 timed repetitions (median 140 '
+      'ms, 95% within 280 ms).',
+    );
+
+    await tapKey(tester, 'export-validation');
+
+    expect(repository.exports, 1);
+    expect(saved.single.name, startsWith('physioai-validation-'));
+    expect(saved.single.type, 'application/json');
+    expect(saved.single.text, repository.exported);
+    expect(find.textContaining('Validation data exported'), findsOneWidget);
   });
 
   testWidgets('a file that is not a registration is never sent', (

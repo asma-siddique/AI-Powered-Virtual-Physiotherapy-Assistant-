@@ -154,7 +154,11 @@ class _ProgressViewState extends State<ProgressView> {
     final points = <TrendPoint>[
       for (final session in inRange.reversed)
         if (session.formScore case final score?)
-          (at: session.startedAt.toLocal(), score: score),
+          (
+            at: session.startedAt.toLocal(),
+            score: score,
+            scoredBy: session.scoredBy,
+          ),
     ];
     final unscored = inRange.length - points.length;
 
@@ -297,19 +301,28 @@ class _ProgressViewState extends State<ProgressView> {
     );
   }
 
-  /// The trend in a sentence, for those who do not read graphs.
-  static String _reading(List<TrendPoint> points) {
+  /// The trend in a sentence, for those who do not read graphs. Only
+  /// sessions scored the same way as the latest are compared.
+  static String _reading(List<TrendPoint> all) {
+    final points = comparableTail(all);
+    final changed = points.length < all.length
+        ? ' Sessions before ${formatDate(points.first.at)} were scored a '
+              'different way, so they are not compared with these.'
+        : '';
     if (points.length == 1) {
-      return 'One scored session so far: ${points.single.score} out of 100.';
+      return changed.isEmpty
+          ? 'One scored session so far: ${points.single.score} out of 100.'
+          : 'One session scored this way so far: '
+                '${points.single.score} out of 100.$changed';
     }
     final first = points.first.score;
     final last = points.last.score;
     final change = last - first;
     final over = '${points.length} scored sessions';
-    if (change == 0) return 'Steady at $last out of 100 over $over.';
+    if (change == 0) return 'Steady at $last out of 100 over $over.$changed';
     return change > 0
-        ? 'Up from $first to $last over $over.'
-        : 'Down from $first to $last over $over.';
+        ? 'Up from $first to $last over $over.$changed'
+        : 'Down from $first to $last over $over.$changed';
   }
 }
 

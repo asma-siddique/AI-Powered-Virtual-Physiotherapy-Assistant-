@@ -343,6 +343,25 @@ class FakePhysioRepository implements PhysioRepository {
     referencesByPatient[patientId]?.removeWhere((r) => r.id == referenceId);
   }
 
+  /// Labels saved, by repetition id; a removal records null.
+  final labels = <String, RepetitionLabel?>{};
+  ApiException? labelFailure;
+
+  @override
+  Future<RepetitionLabel> labelRepetition(
+    String repetitionId,
+    RepetitionLabel label,
+  ) async {
+    if (labelFailure != null) throw labelFailure!;
+    labels[repetitionId] = label;
+    return label;
+  }
+
+  @override
+  Future<void> removeLabel(String repetitionId) async {
+    labels[repetitionId] = null;
+  }
+
   final notes = <({String sessionId, String note})>[];
   ApiException? noteFailure;
 
@@ -1233,8 +1252,15 @@ class FakePatientRepository implements PatientRepository {
     return _session(sessionId);
   }
 
+  /// The feedback times the screen sent with each end, by session.
+  final feedbackTimes = <String, List<int>>{};
+
   @override
-  Future<ExerciseSession> endSession(String id) async {
+  Future<ExerciseSession> endSession(
+    String id, {
+    List<int> feedbackMs = const [],
+  }) async {
+    feedbackTimes[id] = feedbackMs;
     if (endFailure != null) throw endFailure!;
     ended.add(id);
     _status = 'completed';

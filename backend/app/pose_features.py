@@ -253,6 +253,25 @@ CHECKS: dict[str, Callable[[_Frame, str], float | None]] = {
 }
 
 
+# The only camera view each check measures what it claims from (the same
+# table as ml/rehab/thresholds.py CHECK_VIEW; a test holds them equal). Knee
+# valgus is a sideways movement of the knee, seen only from the front; from
+# the side the same formula reads knee bend. Hip sag, the shin's forward angle
+# and the depth of a squat or push-up are seen only from the side. A check not
+# listed is measured from either view.
+CHECK_VIEW: dict[str, str] = {
+    "knee_valgus": "front",
+    "knee_forward": "side",
+    "hip_sag": "side",
+    "depth": "side",
+}
+
+
+def measurable_from(check_key: str, view: str) -> bool:
+    """Whether a check measures what it claims from this camera view."""
+    return CHECK_VIEW.get(check_key, view) == view
+
+
 def is_supported(check_key: str, exercise_slug: str) -> bool:
     if check_key == "depth":
         return exercise_slug in DEPTH_JOINT

@@ -425,6 +425,11 @@ class ExerciseSession(Base):
     # The patient's reference the session is judged against, when it is
     # scored by app.personal (migration 0016).
     reference_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("exercise_references.id"))
+    # The production classifier when the session started, which judges every
+    # repetition whatever scores the session: beside the patient's reference
+    # its verdict is kept as a second opinion (migration 0023). Empty when
+    # the rule was in production.
+    classifier_version: Mapped[str | None] = mapped_column(ForeignKey("scoring_models.version"))
     # Set when the session needs a physiotherapist's attention: a RED
     # repetition ("red") or a score below the threshold in force ("low_score").
     flagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -444,6 +449,10 @@ class ExerciseSession(Base):
     clinician_note: Mapped[str | None] = mapped_column(String(2000))
     clinician_note_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     clinician_note_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How long each repetition's feedback took to appear on the patient's
+    # screen after the movement ended, in milliseconds, as the app measured
+    # it (US 3.4: within 300 ms). Empty when the app sent none (migration 0026).
+    feedback_ms: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class SessionRepetition(Base):
@@ -487,6 +496,12 @@ class SessionRepetition(Base):
     # How far it was from the patient's reference, in degrees, when the
     # session was judged against one.
     reference_distance: Mapped[float | None] = mapped_column(Float)
+    # What the session's classifier (classifier_version) made of it, 0 to 1,
+    # whether or not it is what scores the session (migration 0023).
+    classifier_probability: Mapped[float | None] = mapped_column(Float)
+    # What the checks that are not validated yet would have said, for the
+    # physiotherapist only (app.severity.review, migration 0022).
+    review: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class ExerciseReference(Base):
@@ -518,6 +533,38 @@ class ExerciseReference(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     retired_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+
+
+class RepetitionLabel(Base):
+    """A physiotherapist's own judgment of one repetition they watched: done
+    correctly or not, how serious they would call it, and which checks were
+    wrong. These are the expert labels the app is validated against on its
+    own patients (migration 0026): the severity agreement of US 3.4, the
+    accuracy of US 4.1 across sessions, and the evidence a review-only check
+    needs before it is validated. One per repetition; the latest replaces the
+    earlier one, and every change is in the audit log."""
+
+    __tablename__ = "repetition_labels"
+    __table_args__ = (
+        UniqueConstraint("repetition_id", name="uq_repetition_labels_repetition"),
+        CheckConstraint(
+            "tier IS NULL OR tier IN ('ok', 'info', 'amber', 'red')", name="ck_repetition_labels_tier"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    repetition_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("session_repetitions.id"))
+    # Whose repetition, so the row is protected like the repetition itself.
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    correct: Mapped[bool] = mapped_column(Boolean)
+    # The tier the physiotherapist would give it; empty when they did not say.
+    tier: Mapped[str | None] = mapped_column(String(8))
+    # The checks the physiotherapist saw go wrong, by key.
+    wrong_checks: Mapped[list[str]] = mapped_column(JSON)
+    note: Mapped[str | None] = mapped_column(String(300))
+    labelled_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Notification(Base):

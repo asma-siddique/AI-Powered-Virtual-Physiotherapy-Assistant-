@@ -45,6 +45,8 @@ class SessionCheck {
     required this.amber,
     this.red,
     required this.message,
+    this.validated = true,
+    this.validationNote,
   });
 
   factory SessionCheck.fromJson(Map<String, dynamic> json) => SessionCheck(
@@ -55,6 +57,8 @@ class SessionCheck {
     amber: (json['amber'] as num).toDouble(),
     red: (json['red'] as num?)?.toDouble(),
     message: json['corrective_message'] as String,
+    validated: json['validated'] as bool? ?? true,
+    validationNote: json['validation_note'] as String?,
   );
 
   final String key;
@@ -66,6 +70,11 @@ class SessionCheck {
   /// Null for a check that is never a safety matter.
   final double? red;
   final String message;
+
+  /// Only a validated check gives feedback or pauses a session. One that is
+  /// not is measured and kept for the physiotherapist's review only.
+  final bool validated;
+  final String? validationNote;
 }
 
 /// How many repetitions a session holds, in all and by tier.

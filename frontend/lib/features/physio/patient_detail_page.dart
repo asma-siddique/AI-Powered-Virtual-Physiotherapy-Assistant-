@@ -43,6 +43,12 @@ class _PatientDetailPageState extends ConsumerState<PatientDetailPage> {
     context,
     patientName: patient.fullName,
     load: () => ref.read(physioRepositoryProvider).session(session.id),
+    onLabel: (repetition, label) async {
+      final physio = ref.read(physioRepositoryProvider);
+      label == null
+          ? await physio.removeLabel(repetition.id)
+          : await physio.labelRepetition(repetition.id, label);
+    },
   );
 
   @override

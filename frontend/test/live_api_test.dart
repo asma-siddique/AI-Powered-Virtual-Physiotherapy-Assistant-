@@ -464,7 +464,11 @@ void main() {
       final armTemplate = (await library.all()).firstWhere(
         (e) => e.name == 'Arm Abduction',
       );
-      Map<String, dynamic> checkJson(SeverityCheck c, {double? red}) => {
+      Map<String, dynamic> checkJson(
+        SeverityCheck c, {
+        double? red,
+        bool? validated,
+      }) => {
         'key': c.key,
         'label': c.label,
         'measure': c.measure,
@@ -473,14 +477,22 @@ void main() {
         'amber': c.amber,
         'red': red ?? c.red,
         'corrective_message': c.correctiveMessage,
+        'validated': validated ?? c.validated,
+        'validation_note': validated == true
+            ? 'Validated for the end-to-end test only; put back afterwards.'
+            : c.validationNote,
       };
       final shippedChecks = [for (final c in armTemplate.checks) checkJson(c)];
+      // Arm Abduction's checks are review-only (migration 0022): they would
+      // say nothing to the patient. The test validates them for its run.
+      expect(armTemplate.checks.every((c) => !c.validated), isTrue);
       await library.update(armTemplate.id, {
         'checks': [
           for (final c in armTemplate.checks)
             checkJson(
               c,
               red: c.key == 'trunk_lean' && c.red == null ? c.amber + 10 : null,
+              validated: true,
             ),
         ],
       });
@@ -1126,11 +1138,22 @@ void main() {
       );
       final models = ScoringModelsRepository(adminApi);
 
-      // Something always scores sessions, and exactly one thing does.
+      // Something always scores sessions, and exactly one thing does; beside
+      // it, exactly one reference model judges patients with a reference
+      // (migration 0024).
       final registry = await models.registry();
       expect(registry.current.version, registry.production);
-      expect(registry.models.where((m) => m.isProduction), hasLength(1));
+      expect(
+        registry.models.where((m) => m.isProduction && !m.isReference),
+        hasLength(1),
+      );
+      expect(registry.referenceProduction, 'personal-2');
+      expect(registry.currentReference!.kind, 'reference');
       expect(registry.models.map((m) => m.version), contains('rules-1'));
+
+      // The validation data is counted, and only an admin can read it.
+      final validation = await models.validationSummary();
+      expect(validation.labelledRepetitions, greaterThanOrEqualTo(0));
 
       // Nothing that is not a complete, evaluated model gets in. These
       // leave nothing behind, so they are safe against any database.

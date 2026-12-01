@@ -70,6 +70,12 @@ class _ReferenceDialogState extends ConsumerState<ReferenceDialog> {
     context,
     patientName: widget.patient.fullName,
     load: () => ref.read(physioRepositoryProvider).session(session.id),
+    onLabel: (repetition, label) async {
+      final physio = ref.read(physioRepositoryProvider);
+      label == null
+          ? await physio.removeLabel(repetition.id)
+          : await physio.labelRepetition(repetition.id, label);
+    },
     onMakeReference: (_, ids) async {
       await ref.read(physioRepositoryProvider).setReference(_patientId, ids);
       _refresh();

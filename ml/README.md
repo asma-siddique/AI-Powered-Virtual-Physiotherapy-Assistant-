@@ -126,11 +126,11 @@ Cross-validation over the non-test subjects (`evaluations/crossval-202611121624.
 
 Why the classifier stalls: the dataset's description says the physiotherapist "suggested different exercise mistakes for each subject". Within one person, correct and incorrect repetitions do differ, but how they differ changes from person to person (for front-view arm abduction, person 2's incorrect repetitions raise the arm higher, person 9's lower). A model judging people it has never seen learns the training people's mistakes; on front-view arm abduction the production classifier gets 2 of 21 test repetitions right, confidently the wrong way round.
 
-What works: judge each repetition by its distance from the same person's own first correct repetitions. For each recording, only repetitions filmed from the side the app asks for are used (the camera angle is labelled per repetition: people sometimes turn mid-recording). The reference is the mean of the first 2 correct ones. The distance (`app.personal.distance`, the function the API runs) is taken over the exercise's own channels (its target joints on both sides and its checks); on each channel the difference is divided by its spread, how much correct repetitions typically differ from their own reference there (median, learned, at least 0.5 degrees), and the distance is the mean of those. The cut per exercise is the one with the best balanced accuracy. Spreads and cuts are learned from the data; the API loads them from `backend/app/personal_model.json`, written by `--ship`.
+What works: judge each repetition by its distance from the same person's own first correct repetitions. For each recording, only repetitions filmed from the side the app asks for are used (the camera angle is labelled per repetition: people sometimes turn mid-recording). The reference is the mean of the first 2 correct ones. The distance (`app.personal.distance`, the function the API runs) is taken over the exercise's own channels (its target joints on both sides and its checks); on each channel the difference is divided by its spread, how much correct repetitions typically differ from their own reference there (median, learned, at least 0.5 degrees), and the distance is the mean of those. The cut per exercise is the one with the best balanced accuracy. Spreads and cuts are learned from the data and written, with the held-out results, as a registry record (`model_records/personal-2.json`, by `--record`). Like a classifier, a reference model judges patients only once an admin has registered it under Admin > Scoring Models and promoted it past the current one on the same held-out set; migration 0024 registered `personal-2`. The classifier still judges every repetition beside it, as a second opinion.
 
 ```
 python -m rehab.personal --data data/reps.npz --segmentation data/Segmentation.csv \
-    --model models/rehab-cnn-202611121625-ae9b9741 --ship ../backend/app/personal_model.json
+    --model models/rehab-cnn-202611121625-ae9b9741 --record model_records/personal-2.json
 ```
 
 | | Agreement | Balanced |
@@ -195,3 +195,11 @@ A note on the test subjects: they have been scored several times (each model, ea
 - The 85% target is shown next to every result but is not what the gate checks: the gate is "at least as good as the model in production on the same held-out set". An admin promoting a model below the target is warned and has to give a reason.
 - The model is evaluated on REHAB24-6's annotated repetitions. In the app a repetition's first and last frame come from the app's own counting, which starts a little later and ends a little earlier, so agreement in live use is not measured by any of this.
 - RED / AMBER / INFO thresholds derived from the labels: REHAB24-6 labels a repetition only as correct or incorrect, so the severity tiers still need clinical review.
+
+## Validating on the app's own patients
+
+REHAB24-6 labels a repetition correct or incorrect, nothing more. Severity agreement (US 3.4), a reference made in one session judging the next, and feedback speed can only be measured on the app's own sessions. Physiotherapists label repetitions they watched; an admin exports the labels and feedback times without names (Admin > Scoring Models > Export validation data). Then:
+
+    python -m rehab.app_validation --export physioai-validation-<date>.json
+
+writes `evaluations/app-validation-<date>.json`: tier agreement with the physiotherapists (and RED missed / unwarranted), correctness of the scorer, the classifier, and the reference where it came from an earlier session, per-check separation of what physiotherapists said went wrong (the evidence a review-only check needs), and feedback times against 300 ms. A question with fewer than 20 labels answers nothing rather than a noisy number. No such evaluation exists yet.

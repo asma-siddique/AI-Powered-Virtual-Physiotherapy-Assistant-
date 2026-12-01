@@ -14,6 +14,8 @@ class SeverityCheck {
     required this.amber,
     required this.correctiveMessage,
     this.red,
+    this.validated = false,
+    this.validationNote,
   });
 
   factory SeverityCheck.fromJson(Map<String, dynamic> json) => SeverityCheck(
@@ -25,6 +27,8 @@ class SeverityCheck {
     amber: (json['amber'] as num).toDouble(),
     red: (json['red'] as num?)?.toDouble(),
     correctiveMessage: json['corrective_message'] as String,
+    validated: json['validated'] as bool? ?? true,
+    validationNote: json['validation_note'] as String?,
   );
 
   final String key;
@@ -37,6 +41,13 @@ class SeverityCheck {
   /// Empty for checks that must never pause a session.
   final double? red;
   final String correctiveMessage;
+
+  /// Only a validated check gives the patient feedback or pauses a session;
+  /// one that is not is review-only (backend migration 0022).
+  final bool validated;
+
+  /// What validated it: the evidence in the data, or who reviewed it.
+  final String? validationNote;
 }
 
 /// A full exercise template as an admin sees it, thresholds included.

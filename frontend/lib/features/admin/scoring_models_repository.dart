@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../session/session_records.dart';
 
 String? _name(Object? person) =>
     (person as Map<String, dynamic>?)?['full_name'] as String?;
@@ -88,7 +91,9 @@ class ModelEvaluation {
   final List<ExerciseAgreement> byExercise;
 }
 
-/// Something that can score a session: the rule or a trained classifier.
+/// Something that can score a session: the rule or a trained classifier;
+/// or a reference model, which judges a repetition against the patient's own
+/// reference.
 class ScoringModel {
   const ScoringModel({
     required this.version,
@@ -127,8 +132,10 @@ class ScoringModel {
 
   final String version;
 
-  /// rule | classifier
+  /// rule | classifier | reference
   final String kind;
+
+  bool get isReference => kind == 'reference';
 
   /// candidate | production | retired
   final String status;
@@ -204,6 +211,7 @@ class ModelDecision {
 class ScoringRegistry {
   const ScoringRegistry({
     required this.production,
+    this.referenceProduction,
     this.models = const [],
     this.history = const [],
   });
@@ -211,6 +219,7 @@ class ScoringRegistry {
   factory ScoringRegistry.fromJson(Map<String, dynamic> json) =>
       ScoringRegistry(
         production: json['production'] as String,
+        referenceProduction: json['reference_production'] as String?,
         models: [
           for (final item in json['models'] as List<dynamic>)
             ScoringModel.fromJson(item as Map<String, dynamic>),
@@ -221,13 +230,25 @@ class ScoringRegistry {
         ],
       );
 
+  /// What scores a session without a reference: the rule or a classifier.
   final String production;
+
+  /// How a repetition is judged against a patient's own reference, if any.
+  final String? referenceProduction;
   final List<ScoringModel> models;
 
   /// Newest first.
   final List<ModelDecision> history;
 
-  ScoringModel get current => models.firstWhere((m) => m.isProduction);
+  ScoringModel get current =>
+      models.firstWhere((m) => m.isProduction && !m.isReference);
+
+  ScoringModel? get currentReference =>
+      models.where((m) => m.isProduction && m.isReference).firstOrNull;
+
+  /// The production model a candidate would replace: one of its own kind.
+  ScoringModel? incumbentFor(ScoringModel model) =>
+      model.isReference ? currentReference : current;
 
   /// The model a plain "roll back" returns to: the one the current model
   /// replaced. Null when nothing has been promoted yet.
@@ -235,6 +256,14 @@ class ScoringRegistry {
       .where((d) => d.modelVersion == production)
       .firstOrNull
       ?.previousVersion;
+
+  /// The same for the reference model.
+  String? get referenceRollbackTarget => referenceProduction == null
+      ? null
+      : history
+            .where((d) => d.modelVersion == referenceProduction)
+            .firstOrNull
+            ?.previousVersion;
 }
 
 final scoringModelsRepositoryProvider = Provider<ScoringModelsRepository>(
@@ -245,10 +274,53 @@ final scoringRegistryProvider = FutureProvider.autoDispose<ScoringRegistry>(
   (ref) => ref.watch(scoringModelsRepositoryProvider).registry(),
 );
 
+/// How much of the app's own validation data there is: repetitions
+/// physiotherapists labelled, and how quickly feedback appeared (backend
+/// migration 0026).
+class ValidationSummary {
+  const ValidationSummary({
+    this.labelledRepetitions = 0,
+    this.labelledPatients = 0,
+    this.timedSessions = 0,
+    this.feedback,
+  });
+
+  factory ValidationSummary.fromJson(Map<String, dynamic> json) =>
+      ValidationSummary(
+        labelledRepetitions: json['labelled_repetitions'] as int,
+        labelledPatients: json['labelled_patients'] as int,
+        timedSessions: json['timed_sessions'] as int,
+        feedback: FeedbackLatency.fromJson(
+          json['feedback'] as Map<String, dynamic>?,
+        ),
+      );
+
+  final int labelledRepetitions;
+  final int labelledPatients;
+  final int timedSessions;
+  final FeedbackLatency? feedback;
+}
+
+final validationSummaryProvider = FutureProvider.autoDispose<ValidationSummary>(
+  (ref) => ref.watch(scoringModelsRepositoryProvider).validationSummary(),
+);
+
 class ScoringModelsRepository {
   ScoringModelsRepository(this._api);
 
   final ApiClient _api;
+
+  Future<ValidationSummary> validationSummary() async =>
+      ValidationSummary.fromJson(
+        await _api.get('/admin/validation') as Map<String, dynamic>,
+      );
+
+  /// Every labelled repetition beside what the system said, and every
+  /// session's feedback times, without names, as JSON for
+  /// `python -m rehab.app_validation`. Each export is audited.
+  Future<String> exportValidation() async => const JsonEncoder.withIndent(
+    '  ',
+  ).convert(await _api.get('/admin/validation/export'));
 
   ScoringRegistry _read(Object? json) =>
       ScoringRegistry.fromJson(json as Map<String, dynamic>);

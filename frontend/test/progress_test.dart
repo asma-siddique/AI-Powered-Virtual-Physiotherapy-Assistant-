@@ -33,6 +33,8 @@ SessionBrief past(
   SessionTotals totals = const SessionTotals(repetitions: 6, ok: 4, amber: 2),
   List<String> flagReasons = const [],
   DateTime? reviewedAt,
+  String scoringVersion = 'rules-1',
+  String? referenceId,
 }) {
   final at = _now.subtract(Duration(days: daysAgo, hours: 1));
   return SessionBrief(
@@ -46,7 +48,9 @@ SessionBrief past(
     durationSeconds: 300,
     totals: totals,
     formScore: score,
-    scoringVersion: 'rules-1',
+    scoringVersion: scoringVersion,
+    judgedAgainstReference: referenceId != null,
+    referenceId: referenceId,
     flagReasons: flagReasons,
     reviewedAt: reviewedAt,
   );
@@ -263,9 +267,53 @@ void main() {
       );
     });
 
+    test('a score produced another way is never compared', () {
+      final changed = SessionSummary(
+        durationSeconds: 300,
+        formScore: 90,
+        scoringVersion: 'personal-2',
+        previous: PreviousSession(
+          id: 'session-0',
+          endedAt: DateTime.utc(2026, 10, 9),
+          repetitions: 6,
+          formScore: 60,
+          scoringVersion: 'rules-1',
+          comparable: false,
+        ),
+        comparisonNote: 'Not compared: scored by rules-1 before.',
+      );
+
+      expect(changed.trend, contains('not compared'));
+      expect(changed.trend, isNot(contains('Up')));
+    });
+
     test('a missing score is never compared as if it were 0', () {
       expect(summary(score: 80).trend, contains('no comparison'));
       expect(summary(before: 78).trend, contains('nothing to score this time'));
+    });
+
+    test('the feedback times are sent with the end of the session', () async {
+      Object? sent;
+      final repository = PatientRepository(
+        await _api((request) async {
+          sent = request.body.isEmpty ? null : jsonDecode(request.body);
+          return _json({
+            'id': 'session-9',
+            'status': 'completed',
+            'started_at': '2026-10-10T09:00:00Z',
+            'ended_at': '2026-10-10T09:05:00Z',
+          });
+        }),
+      );
+
+      await repository.endSession('session-9', feedbackMs: [120, 260]);
+      expect(sent, {
+        'feedback_ms': [120, 260],
+      });
+
+      // An app with nothing measured sends nothing, as before.
+      await repository.endSession('session-9');
+      expect(sent, isNull);
     });
 
     test('is read from the reply to ending a session', () async {
@@ -546,6 +594,40 @@ void main() {
 
       await tapKey(tester, 'progress-range-year');
       expect(plotted(tester), [60, 75, 90]);
+    });
+
+    testWidgets('sessions scored another way are not compared with the latest', (
+      tester,
+    ) async {
+      await openAsPatient(
+        tester,
+        'Progress',
+        history: [
+          past(
+            'r2',
+            daysAgo: 2,
+            score: 70,
+            scoringVersion: 'personal-2',
+            referenceId: 'ref-1',
+          ),
+          past(
+            'r1',
+            daysAgo: 5,
+            score: 60,
+            scoringVersion: 'personal-2',
+            referenceId: 'ref-1',
+          ),
+          past('m1', daysAgo: 9, score: 95),
+        ],
+      );
+
+      // All three are drawn, but the 95 from the rule is not part of the trend.
+      expect(plotted(tester), [95, 60, 70]);
+      expect(
+        reading(tester),
+        startsWith('Up from 60 to 70 over 2 scored sessions.'),
+      );
+      expect(reading(tester), contains('scored a different way'));
     });
 
     testWidgets('another exercise has its own trend', (tester) async {

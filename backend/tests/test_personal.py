@@ -4,6 +4,7 @@ later sessions of that exercise are scored by how far each repetition is
 from it."""
 
 import copy
+import importlib.util
 import json
 import uuid
 from pathlib import Path
@@ -12,14 +13,33 @@ import numpy as np
 import pytest
 from sqlalchemy import select
 
-from app import personal, scoring
-from app.models import ExerciseReference, ExerciseSession, Role
+from app import model_registry, personal, scoring
+from app.models import ExerciseReference, ExerciseSession, ModelEvaluation, Role, ScoringModel
 from tests.conftest import bearer, sign_in
 from tests.test_repetitions import Arm, audited
 from tests.test_sessions import SESSIONS
 
-ML_EVALUATION = Path(__file__).resolve().parents[2] / "ml" / "evaluations" / "personal-2.json"
+ROOT = Path(__file__).resolve().parents[2]
+ML_EVALUATION = ROOT / "ml" / "evaluations" / "personal-2.json"
+ML_RECORD = ROOT / "ml" / "model_records" / "personal-2.json"
 WIDTH = len(personal.CHANNELS)
+
+
+def _migration_0024():  # the same module conftest loads
+    path = ROOT / "backend" / "migrations" / "versions" / "0024_reference_model_registry.py"
+    spec = importlib.util.spec_from_file_location("migration_0024", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# What migration 0024 registered as the production reference model.
+MODEL = _migration_0024().RECORD["model"]
+SLUGS = sorted(MODEL["exercises"])
+
+
+def cut(slug: str) -> float:
+    return MODEL["exercises"][slug]["cut"]
 
 
 def frames(angle: float = 90.0, count: int = 6) -> list[list[float | None]]:
@@ -86,14 +106,29 @@ def with_reference(arm: Arm) -> list[str]:
 # --- The distance itself -------------------------------------------------------
 
 
-def test_the_shipped_model_is_the_one_learned_from_rehab24_6():
+def test_the_registered_model_is_the_one_learned_from_rehab24_6():
     derived = json.loads(ML_EVALUATION.read_text())
-    assert derived["model"] == personal.MODEL
+    record = json.loads(ML_RECORD.read_text())
+    assert _migration_0024().RECORD == record
+    assert derived["model"]["exercises"] == MODEL["exercises"]
+    assert derived["test"] == record["test"]
     assert derived["reference_repetitions"] == personal.REFERENCE_REPETITIONS
-    assert sorted(personal.CUTS) == ["arm-abduction", "leg-abduction", "leg-lunge", "push-ups", "squats"]
-    for entry in personal.MODEL["exercises"].values():
-        assert set(entry["spreads"]) <= set(personal.CHANNELS)
-        assert min(entry["spreads"].values()) >= personal.MIN_SPREAD
+    assert SLUGS == ["arm-abduction", "leg-abduction", "leg-lunge", "push-ups", "squats"]
+    assert personal.problems_of(MODEL) == []
+
+
+def test_it_is_in_production_with_its_held_out_evaluation_kept(db):
+    model = model_registry.reference_production(db)
+    assert (model.version, model.kind, model.weights) == (personal.VERSION, "reference", None)
+    assert model_registry.reference_model(db, personal.VERSION) == MODEL
+    # The rule still scores everyone without a reference.
+    assert model_registry.production(db).version == scoring.VERSION
+    evaluation = db.execute(
+        select(ModelEvaluation).where(ModelEvaluation.model_version == personal.VERSION)
+    ).scalar_one()
+    assert evaluation.repetitions == 79 and evaluation.agreement == pytest.approx(0.8354, abs=1e-4)
+    assert evaluation.eval_set.endswith(":reference-2")
+    assert db.get(ScoringModel, scoring.VERSION).kind == "rule"
 
 
 def test_distance_counts_each_channel_in_units_of_its_spread():
@@ -116,8 +151,8 @@ def test_the_shipped_distance_uses_the_exercises_own_channels():
     reference, reference_mask = personal.series_of(frames(90.0))
     far = personal.CHANNELS.index("left_ankle")  # not an arm abduction channel
     values[far] += 0.5
-    assert personal.distance_for("arm-abduction", values, mask, reference, reference_mask) == 0.0
-    assert personal.distance_for("wall-sit", values, mask, reference, reference_mask) is None
+    assert personal.distance_for(MODEL, "arm-abduction", values, mask, reference, reference_mask) == 0.0
+    assert personal.distance_for(MODEL, "wall-sit", values, mask, reference, reference_mask) is None
 
 
 def test_a_spread_is_the_median_difference_but_never_below_the_noise_floor():
@@ -145,13 +180,28 @@ def test_stored_series_round_trip_to_a_tenth_of_a_degree():
     assert np.abs(back_values - values)[mask > 0].max() * 180 <= 0.05
 
 
-@pytest.mark.parametrize("slug", sorted(personal.CUTS))
+@pytest.mark.parametrize("slug", SLUGS)
 def test_within_the_cut_is_exactly_what_counts_as_correct(slug):
-    cut = personal.CUTS[slug]
-    assert personal.probability_correct(cut, slug) == pytest.approx(scoring.CORRECT_FROM)
-    assert personal.probability_correct(cut * 0.9, slug) > scoring.CORRECT_FROM
-    assert personal.probability_correct(cut * 1.1, slug) < scoring.CORRECT_FROM
-    assert personal.probability_correct(1.0, "wall-sit") is None
+    at = cut(slug)
+    assert personal.probability_correct(MODEL, at, slug) == pytest.approx(scoring.CORRECT_FROM)
+    assert personal.probability_correct(MODEL, at * 0.9, slug) > scoring.CORRECT_FROM
+    assert personal.probability_correct(MODEL, at * 1.1, slug) < scoring.CORRECT_FROM
+    assert personal.probability_correct(MODEL, 1.0, "wall-sit") is None
+
+
+@pytest.mark.parametrize(
+    ("model", "why"),
+    [
+        (None, "no model"),
+        ({"exercises": {}}, "judges no exercise"),
+        ({"exercises": {"squats": {"cut": 0, "spreads": {"left_knee": 1.0}}}}, "cut must be above 0"),
+        ({"exercises": {"squats": {"cut": 1, "spreads": {"left_wing": 1.0}}}}, "unknown channels"),
+        ({"exercises": {"squats": {"cut": 1, "spreads": {"left_knee": 0.1}}}}, "at least 0.5"),
+        ({"exercises": {"squats": {"cut": 1}}}, "needs a cut and the spread"),
+    ],
+)
+def test_an_unusable_reference_model_says_why(model, why):
+    assert why in " ".join(personal.problems_of(model))
 
 
 # --- Making a reference ---------------------------------------------------------
@@ -201,7 +251,7 @@ def test_sessions_after_it_are_judged_against_it(arm, db):
     reps = detail(arm, arm.session_id)["repetitions"]
     near, far = (r["reference_distance"] for r in reps)
     assert near == pytest.approx(0, abs=0.01)
-    assert far > personal.CUTS["arm-abduction"]
+    assert far > cut("arm-abduction")
     session = db.get(ExerciseSession, uuid.UUID(arm.session_id))
     db.refresh(session)
     assert session.reference_id is not None
@@ -330,3 +380,47 @@ def test_another_patients_repetitions_are_not_found(arm, client, make):
     refused = make_reference(arm, theirs)
 
     assert refused.status_code == 404
+
+
+# --- Comparing sessions honestly (US 4.2 / 5.1) -----------------------------------
+
+
+def test_a_score_is_only_compared_with_one_produced_the_same_way(arm):
+    # The first session is scored by the rule (no frames), the next against
+    # the reference: their difference would show the change of scorer.
+    send(arm, 1, None)
+    send(arm, 2, None)
+    assert end(arm)["summary"]["scoring_version"] == scoring.VERSION
+    arm.session_id = arm.begin()
+    ids = [send(arm, n, frames(90.0))["id"] for n in (1, 2)]
+    end(arm)
+    assert make_reference(arm, ids).status_code == 201
+    arm.session_id = arm.begin()
+    send(arm, 1, frames(90.0))
+
+    summary = end(arm)["summary"]
+
+    assert summary["scoring_version"] == personal.VERSION
+    assert summary["previous"]["scoring_version"] == scoring.VERSION
+    assert summary["previous"]["comparable"] is False
+    assert summary["score_change"] is None
+    assert "scored by rules-1" in summary["comparison_note"]
+
+    # The next one, judged against the same reference, is compared.
+    arm.session_id = arm.begin()
+    send(arm, 1, frames(120.0))
+    summary = end(arm)["summary"]
+    assert summary["previous"]["comparable"] is True
+    assert (summary["score_change"], summary["comparison_note"]) == (0 - 100, None)
+
+
+def test_the_history_says_which_sessions_were_judged_against_a_reference(arm):
+    with_reference(arm)
+    send(arm, 1, frames(90.0))
+    end(arm)
+
+    history = arm.client.get(SESSIONS, headers=arm.headers).json()
+
+    judged = [s["judged_against_reference"] for s in sorted(history, key=lambda s: s["started_at"])]
+    assert judged == [False, True]
+    assert history[0]["reference_id"] is not None or history[1]["reference_id"] is not None

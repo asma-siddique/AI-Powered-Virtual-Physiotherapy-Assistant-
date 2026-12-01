@@ -55,6 +55,7 @@ SessionDetail supervised({
     totals: const SessionTotals(repetitions: 3, ok: 3),
     formScore: 80,
     scoringVersion: scoringVersion,
+    judgedAgainstReference: scoringVersion == personalScoringVersion,
     referenceSupported: supported,
     repetitions: repetitions ?? [rep(1), rep(2), rep(3, kept: false)],
   );
@@ -186,6 +187,157 @@ void main() {
     );
     // Nothing left to pick from: no picker.
     expect(find.byKey(const Key('reference-picker')), findsNothing);
+  });
+
+  testWidgets("the model's second opinion and review-only checks are shown", (
+    tester,
+  ) async {
+    final brief = past('session-1', daysAgo: 1, score: 50);
+    await openReference(
+      tester,
+      session: SessionDetail(
+        id: brief.id,
+        status: brief.status,
+        startedAt: brief.startedAt,
+        endedAt: brief.endedAt,
+        exercise: brief.exercise,
+        sets: brief.sets,
+        reps: brief.reps,
+        durationSeconds: brief.durationSeconds,
+        formScore: 50,
+        scoringVersion: personalScoringVersion,
+        judgedAgainstReference: true,
+        classifierVersion: 'rehab-cnn-1',
+        checks: const [
+          SessionCheck(
+            key: 'trunk_lean',
+            label: 'Trunk lean',
+            unit: 'degrees',
+            info: 2.5,
+            amber: 4,
+            message: 'Keep your body upright.',
+            validated: false,
+          ),
+        ],
+        repetitions: [
+          RepetitionDetail(
+            id: 'rep-1',
+            setNumber: 1,
+            repNumber: 1,
+            startedMs: 0,
+            endedMs: 2000,
+            tier: FeedbackTier.ok,
+            referenceDistance: 1.1,
+            judgedCorrect: true,
+            classifierCorrect: true,
+            review: const [
+              ReviewObservation(
+                check: 'trunk_lean',
+                label: 'Trunk lean',
+                wouldBe: FeedbackTier.amber,
+                value: 6,
+              ),
+            ],
+          ),
+          const RepetitionDetail(
+            id: 'rep-2',
+            setNumber: 1,
+            repNumber: 2,
+            startedMs: 3000,
+            endedMs: 5000,
+            tier: FeedbackTier.ok,
+            referenceDistance: 4.0,
+            judgedCorrect: false,
+            classifierCorrect: true,
+          ),
+        ],
+      ),
+    );
+    await openSession(tester);
+
+    expect(
+      find.text(
+        'The model rehab-cnn-1, run beside it as a second opinion, agreed on '
+        '1 of 2 repetitions.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Model (second opinion): correct, disagrees'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'Review only, not shown to the patient: Trunk lean 6.0',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('detail-review-only')), findsOneWidget);
+  });
+
+  testWidgets('a physiotherapist labels a repetition they watched', (
+    tester,
+  ) async {
+    final physio = await openReference(tester);
+    await openSession(tester);
+
+    await tester.ensureVisible(find.byKey(const Key('label-rep-1-1')));
+    await tester.tap(find.byKey(const Key('label-rep-1-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('label-dialog')), findsOneWidget);
+    // Nothing to save until correct or incorrect is chosen.
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('save-label')))
+          .onPressed,
+      isNull,
+    );
+
+    await tester.tap(find.byKey(const Key('label-incorrect')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('label-tier-amber')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('label-note')), 'Rushed it.');
+    await tester.tap(find.byKey(const Key('save-label')));
+    await tester.pumpAndSettle();
+
+    final label = physio.labels['rep-1']!;
+    expect(
+      (label.correct, label.tier, label.note),
+      (false, FeedbackTier.amber, 'Rushed it.'),
+    );
+  });
+
+  testWidgets("a repetition's label is shown with what the system said", (
+    tester,
+  ) async {
+    await openReference(
+      tester,
+      session: supervised(
+        repetitions: [
+          RepetitionDetail(
+            id: 'rep-1',
+            setNumber: 1,
+            repNumber: 1,
+            startedMs: 0,
+            endedMs: 2000,
+            tier: FeedbackTier.ok,
+            label: const RepetitionLabel(
+              correct: false,
+              tier: FeedbackTier.amber,
+              labelledBy: 'Dr. Sarah Malik',
+            ),
+          ),
+        ],
+      ),
+    );
+    await openSession(tester);
+
+    expect(
+      find.text('Physiotherapist label: incorrect, AMBER by Dr. Sarah Malik'),
+      findsOneWidget,
+    );
+    expect(find.text('Change label'), findsOneWidget);
   });
 
   testWidgets('stopping a reference asks first, then goes back to the model', (

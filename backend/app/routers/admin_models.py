@@ -33,7 +33,9 @@ def register_model(body: ModelRegistration, admin: AdminUser, request: Request, 
 def roll_back(body: RollbackIn, admin: AdminUser, request: Request, db: DbSession) -> RegistryOut:
     """Puts an earlier production model back at once. Sessions already under
     way keep the model they started with."""
-    model_registry.rollback(db, admin, body.reason, body.to_version, client_ip(request))
+    model_registry.rollback(
+        db, admin, body.reason, body.to_version, client_ip(request), reference=body.reference
+    )
     return model_registry.overview(db)
 
 

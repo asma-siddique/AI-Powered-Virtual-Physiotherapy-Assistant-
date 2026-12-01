@@ -105,6 +105,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   /// The last repetition the server stored: where on-screen feedback comes from.
   RecordedRepetition? _lastStored;
+
+  /// When each repetition was counted, and how many milliseconds its
+  /// feedback then took to reach the screen (US 3.4: within 300 ms). Sent
+  /// with the end of the session. The pose model's own time per frame comes
+  /// before the count and is not in it.
+  final _countedAt = Expando<DateTime>();
+  final _feedbackMs = <int>[];
+
+  /// The most the server keeps for one session.
+  static const _maxTimedRepetitions = 500;
   String? _saveProblem;
 
   /// Set when the session can take no more repetitions (ended elsewhere).
@@ -347,6 +357,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     if (rate != null && rate.slow) return;
     final draft = engine.add(frame, frame.timeMs - start);
     if (draft == null) return;
+    _countedAt[draft] = DateTime.now();
     _unsent.add(draft);
     _send();
   }
@@ -369,6 +380,17 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         );
         if (!mounted) return;
         _unsent.remove(draft);
+        final counted = _countedAt[draft];
+        if (counted != null) {
+          // Measured once the frame showing the feedback has been drawn.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (_feedbackMs.length < _maxTimedRepetitions) {
+              _feedbackMs.add(
+                DateTime.now().difference(counted).inMilliseconds,
+              );
+            }
+          });
+        }
         setState(() {
           _lastStored = stored;
           _saveProblem = null;
@@ -520,7 +542,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       if (!mounted) return;
       final ended = await ref
           .read(patientRepositoryProvider)
-          .endSession(session.id);
+          .endSession(session.id, feedbackMs: List.of(_feedbackMs));
       _clock?.cancel();
       _retry?.cancel();
       // The camera is not needed for the summary, so it goes off now rather
@@ -1602,17 +1624,22 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         ? requirements.sets
         : engine.currentSet - 1;
     final history = ref.watch(patientSessionsProvider).valueOrNull;
+    // Only sessions scored the same way as this one: a score from another
+    // model or reference says nothing about progress against this one.
     final trend = <int>[
       for (final past in (history ?? const <SessionBrief>[]).reversed)
         if (past.exercise.id == requirements.exercise.id &&
             past.id != ended.id &&
-            past.formScore != null)
+            past.formScore != null &&
+            past.scoredBy == summary?.scoredBy)
           past.formScore!,
     ];
     final points = [
       ...trend.length > 4 ? trend.sublist(trend.length - 4) : trend,
-      if (trend.isEmpty && summary?.previous?.formScore != null)
-        summary!.previous!.formScore!,
+      if (trend.isEmpty &&
+          summary?.previous?.formScore != null &&
+          summary!.previous!.comparable)
+        summary.previous!.formScore!,
       ?score,
     ];
 

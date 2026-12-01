@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_exception.dart';
 import '../../core/files/file_picker.dart';
+import '../../core/files/file_saver.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
 import '../shell/page_widgets.dart';
@@ -17,9 +19,16 @@ String percent(double share) => '${(share * 100).toStringAsFixed(1)}%';
 /// (`REHAB24-6:test:<split>:<build>`), in words.
 String describeEvalSet(String evalSet) {
   final parts = evalSet.split(':');
-  if (parts.length != 4 || parts[1] != 'test') return evalSet;
+  if ((parts.length != 4 && parts.length != 5) || parts[1] != 'test') {
+    return evalSet;
+  }
   final split = parts[2].length > 8 ? parts[2].substring(0, 8) : parts[2];
-  return '${parts[0]} test subjects (split $split)';
+  final described = '${parts[0]} test subjects (split $split)';
+  if (parts.length == 4) return described;
+  // A reference model's set: filmed the app's way, judged against the first
+  // correct repetitions of each recording.
+  final count = parts[4].replaceFirst('reference-', '');
+  return '$described, judged against $count reference repetitions';
 }
 
 /// The admin's view of what scores patients' sessions (US 4.1 and 4.3):
@@ -104,10 +113,23 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
     final registration = await _pickJson(const [
       'record',
       'splits',
-      'weights_b64',
-      'weights_sha256',
-    ], 'python -m rehab.export');
+    ], 'python -m rehab.export or python -m rehab.personal');
     if (registration == null) return;
+    // A classifier comes with its weights; a reference model's numbers are
+    // in its record.
+    final record = registration['record'];
+    final reference =
+        record is Map<String, dynamic> && record['kind'] == 'reference';
+    if (!reference &&
+        !(registration.containsKey('weights_b64') &&
+            registration.containsKey('weights_sha256'))) {
+      setState(
+        () => _error =
+            'This file has no weights, and its record does not say it is a '
+            'reference model. Nothing was sent.',
+      );
+      return;
+    }
     final version =
         (registration['record'] as Map<String, dynamic>?)?['model_version'];
     await _run(
@@ -131,7 +153,15 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
 
   Future<void> _promote(ScoringRegistry registry, ScoringModel model) async {
     final own = model.latest;
-    final current = registry.current;
+    final current = registry.incumbentFor(model);
+    if (current == null) {
+      setState(
+        () => _error =
+            'There is no production model of this kind to compare '
+            '${model.version} with.',
+      );
+      return;
+    }
     final theirs = own == null ? null : current.latestOn(own.evalSet);
     final reason = await showDialog<String>(
       context: context,
@@ -140,9 +170,13 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
         confirmLabel: 'Promote',
         body: [
           Text(
-            'New sessions will be scored by this model instead of '
-            '${current.version}. Sessions already under way keep the model '
-            'they started with.',
+            model.isReference
+                ? 'Patients with a reference will be judged against it by '
+                      'this model instead of ${current.version}. Sessions '
+                      'already under way keep the model they started with.'
+                : 'New sessions will be scored by this model instead of '
+                      '${current.version}. Sessions already under way keep '
+                      'the model they started with.',
           ),
           const SizedBox(height: 12),
           if (own != null && theirs != null)
@@ -174,7 +208,52 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
     );
   }
 
+  /// Downloads the labelled repetitions and feedback times, without names.
+  Future<void> _exportValidation() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _done = null;
+    });
+    try {
+      final json = await ref
+          .read(scoringModelsRepositoryProvider)
+          .exportValidation();
+      final day = DateTime.now().toIso8601String().substring(0, 10);
+      await ref.read(fileSaverProvider)(
+        Uint8List.fromList(utf8.encode(json)),
+        'physioai-validation-$day.json',
+        'application/json',
+      );
+      if (!mounted) return;
+      setState(
+        () => _done =
+            'Validation data exported, without names. Run '
+            'python -m rehab.app_validation --export on it.',
+      );
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on FileSavingUnsupported {
+      if (mounted) {
+        setState(
+          () => _error = 'Saving a file is only available in the browser.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _rollback(ScoringRegistry registry, String target) async {
+    final reference =
+        registry.models
+            .where((m) => m.version == target)
+            .firstOrNull
+            ?.isReference ??
+        false;
+    final replaced = reference
+        ? registry.referenceProduction
+        : registry.production;
     final reason = await showDialog<String>(
       context: context,
       builder: (context) => _DecisionDialog(
@@ -183,7 +262,8 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
         body: [
           Text(
             '$target was the production model before and is put back at once. '
-            'New sessions are scored by it instead of ${registry.production}; '
+            '${reference ? 'Patients with a reference are judged' : 'New sessions are scored'} '
+            'by it instead of $replaced; '
             'sessions already under way keep the model they started with. '
             'Nothing is deleted.',
           ),
@@ -251,6 +331,19 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
                     ? null
                     : () => _rollback(registry, registry.rollbackTarget!),
               ),
+              if (registry.currentReference case final reference?) ...[
+                const SizedBox(height: 16),
+                _ReferenceCard(
+                  model: reference,
+                  target: registry.referenceRollbackTarget,
+                  onRollback: _busy || registry.referenceRollbackTarget == null
+                      ? null
+                      : () => _rollback(
+                          registry,
+                          registry.referenceRollbackTarget!,
+                        ),
+                ),
+              ],
               if (registry.current.latest case final evaluation?
                   when evaluation.byExercise.isNotEmpty) ...[
                 const SizedBox(height: 16),
@@ -259,6 +352,8 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
                   target: registry.current.targetAgreement ?? 0.85,
                 ),
               ],
+              const SizedBox(height: 16),
+              _ValidationCard(onExport: _busy ? null : _exportValidation),
               const SizedBox(height: 24),
               AppCard(
                 child: Column(
@@ -508,6 +603,137 @@ class _ProductionCard extends StatelessWidget {
   }
 }
 
+/// How much of the app's own validation data there is, and its export:
+/// what REHAB24-6 cannot measure (severity agreement, references across
+/// sessions, feedback speed) comes from physiotherapists' labels.
+class _ValidationCard extends ConsumerWidget {
+  const _ValidationCard({required this.onExport});
+
+  final VoidCallback? onExport;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final summary = ref.watch(validationSummaryProvider);
+    final text = Theme.of(context).textTheme;
+    return AppCard(
+      key: const Key('validation-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Validation on our own patients', style: text.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+            'REHAB24-6 cannot say how serious a mistake was, whether a '
+            'reference made in one session judges the next one well, or how '
+            'fast feedback appears on a real device. Physiotherapists label '
+            'repetitions they watched (Label, in any session they open), and '
+            'the app times its feedback. Export both, without names, for '
+            'python -m rehab.app_validation.',
+            style: text.bodyMedium,
+          ),
+          const SizedBox(height: 12),
+          AsyncSection(
+            value: summary,
+            onRetry: () => ref.invalidate(validationSummaryProvider),
+            builder: (s) => Text(
+              '${s.labelledRepetitions} labelled '
+              '${s.labelledRepetitions == 1 ? 'repetition' : 'repetitions'} '
+              'of ${s.labelledPatients} '
+              '${s.labelledPatients == 1 ? 'patient' : 'patients'}; '
+              '${s.timedSessions} timed '
+              '${s.timedSessions == 1 ? 'session' : 'sessions'}.'
+              '${s.feedback == null ? '' : ' ${s.feedback!.sentence}'}',
+              key: const Key('validation-counts'),
+              style: text.bodyMedium,
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('export-validation'),
+            onPressed: onExport,
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: const Text('Export validation data'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The reference model in production: how a patient with a reference is
+/// judged. It is promoted and rolled back on its own, like the scorer.
+class _ReferenceCard extends StatelessWidget {
+  const _ReferenceCard({
+    required this.model,
+    required this.target,
+    required this.onRollback,
+  });
+
+  final ScoringModel model;
+  final String? target;
+  final VoidCallback? onRollback;
+
+  @override
+  Widget build(BuildContext context) {
+    final evaluation = model.latest;
+    return AppCard(
+      key: const Key('reference-production'),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.primaryTint,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.person_search_outlined,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  "Judging patients against their own reference",
+                  style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+                ),
+                Text(
+                  model.version,
+                  key: const Key('reference-production-version'),
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'A patient whose physiotherapist set a reference is judged '
+                  'by how close each repetition comes to it'
+                  '${evaluation == null ? '' : ': ${(evaluation.agreement * 100).toStringAsFixed(1)}% agreement with the expert labels on ${evaluation.repetitions} held-out repetitions'}. '
+                  'The classifier still judges every repetition beside it, as '
+                  'a second opinion. The severity tiers and the safety pause '
+                  'come from the validated thresholds only.',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ],
+            ),
+          ),
+          if (target != null) ...[
+            const SizedBox(width: 16),
+            OutlinedButton.icon(
+              key: const Key('roll-back-reference'),
+              onPressed: onRollback,
+              icon: const Icon(Icons.undo_rounded, size: 18),
+              label: Text('Roll back to $target'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _ModelRow extends StatelessWidget {
   const _ModelRow({
     required this.model,
@@ -523,7 +749,11 @@ class _ModelRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final target = model.targetAgreement;
     final facts = [
-      model.kind == 'rule' ? 'Rule' : 'Trained classifier',
+      switch (model.kind) {
+        'rule' => 'Rule',
+        'reference' => "Reference model (judges against the patient's own)",
+        _ => 'Trained classifier',
+      },
       if (model.trainedOn != null) '${model.trainedOn} training repetitions',
       if (model.exercises.isNotEmpty) '${model.exercises.length} exercises',
       'registered ${formatDate(model.registeredAt)}'

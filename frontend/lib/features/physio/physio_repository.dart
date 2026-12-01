@@ -315,6 +315,22 @@ class PhysioRepository {
   Future<void> retireReference(String patientId, String referenceId) =>
       _api.delete('/physio/patients/$patientId/references/$referenceId');
 
+  /// The physiotherapist's own judgment of a repetition they watched, kept
+  /// beside what the system said; it replaces their earlier label of it.
+  Future<RepetitionLabel> labelRepetition(
+    String repetitionId,
+    RepetitionLabel label,
+  ) async => RepetitionLabel.fromJson(
+    await _api.put(
+          '/physio/repetitions/$repetitionId/label',
+          body: label.toJson(),
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<void> removeLabel(String repetitionId) =>
+      _api.delete('/physio/repetitions/$repetitionId/label');
+
   Future<List<ExercisePlan>> plans(String patientId) async {
     final json =
         await _api.get('/physio/patients/$patientId/plans') as List<dynamic>;
