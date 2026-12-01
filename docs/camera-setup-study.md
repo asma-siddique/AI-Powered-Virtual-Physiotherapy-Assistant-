@@ -99,15 +99,17 @@ that the setups this study found unreliable do not pass) and
 
 ## What is still open
 
-- **Squats from the front.** Even centred and close, a squat turned by
-  10° to 20° reads as false knee valgus, and the camera check cannot see that
-  turn. Options for the team and the physiotherapist: (a) film squats
-  side-on, where the knee angle and depth are measured correctly but valgus
-  cannot be; (b) keep the front view and treat squat knee valgus as
-  advisory only (it already cannot pause a session, see migration 0017);
-  (c) send MediaPipe's depth estimate (z) from the app so the API can detect
-  turning. Recommended: (b) now, and (c) if the depth estimate proves stable
-  on real footage.
+- **Squats from the front: decided 1 Dec 2026.** Even centred and close, a
+  squat turned by 10° to 20° reads as false knee valgus, and the camera check
+  cannot see that turn. The team chose to make squat knee valgus **advisory
+  only** (migration 0020): it still gives INFO and AMBER warnings ("keep your
+  knees in line with your toes"), but it no longer has a RED level, so it
+  never pauses a session. Since squat trunk lean and depth had no RED level
+  either, **squats now have no automatic safety pause**, like arm abduction
+  and the lunge. To be confirmed by the physiotherapist with the threshold
+  review sheet. The alternatives, for later: film squats side-on (knee angle
+  and depth measured correctly, valgus not at all), or send MediaPipe's depth
+  estimate (z) so the API can detect turning.
 - **The noise figure.** Replace the assumed 3 px with MediaPipe's measured
   jitter on a still person on the demo laptop and a phone (SCRUM-343), and
   re-run the study; the 20% limit scales with it.
