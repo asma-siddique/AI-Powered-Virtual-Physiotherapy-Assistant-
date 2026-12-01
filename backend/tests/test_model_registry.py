@@ -35,11 +35,13 @@ SPLITS = {"subjects": {"train": [1, 3, 5], "val": [6], "test": [2, 4]}}
 REASON = "Agrees with the expert labels more often on the held-out subjects."
 
 
-def weights(*, says_correct: bool = True, source: str = "0" * 64, hidden: int = 4) -> bytes:
+def weights(
+    *, says_correct: bool = True, source: str = "0" * 64, hidden: int = 4, channels: list[str] = CHANNELS
+) -> bytes:
     """A complete model of the served format that gives every repetition the
     same answer, so a test knows what it will say."""
     arrays = {
-        "conv1_weight": np.zeros((hidden, 2 * len(CHANNELS), 5)),
+        "conv1_weight": np.zeros((hidden, 2 * len(channels), 5)),
         "conv1_bias": np.zeros(hidden),
         "bn1_scale": np.ones(hidden),
         "bn1_shift": np.zeros(hidden),
@@ -52,7 +54,7 @@ def weights(*, says_correct: bool = True, source: str = "0" * 64, hidden: int = 
         "fc2_weight": np.zeros((1, hidden)),
         "fc2_bias": np.array([4.0 if says_correct else -4.0]),
     }
-    meta = {"channels": CHANNELS, "exercises": EXERCISES, "steps": STEPS, "source_weights_sha256": source}
+    meta = {"channels": channels, "exercises": EXERCISES, "steps": STEPS, "source_weights_sha256": source}
     out = io.BytesIO()
     np.savez(out, meta=np.array(json.dumps(meta)), **{k: v.astype(np.float32) for k, v in arrays.items()})
     return out.getvalue()
@@ -65,11 +67,12 @@ def package(
     says_correct: bool = True,
     splits: dict | None = None,
     dataset: str = "d" * 64,
+    channels: list[str] = CHANNELS,
 ) -> dict:
     """What `python -m rehab.package` writes for one trained model."""
     splits_text = json.dumps(splits or SPLITS, indent=2) + "\n"
     source = hashlib.sha256(version.encode()).hexdigest()
-    blob = weights(says_correct=says_correct, source=source)
+    blob = weights(says_correct=says_correct, source=source, channels=channels)
     record = {
         "model_version": version,
         "architecture": "1-D CNN over resampled joint angles and checks, with mask and exercise",
@@ -78,7 +81,7 @@ def package(
             "dataset": "REHAB24-6",
             "splits_sha256": hashlib.sha256(splits_text.encode()).hexdigest(),
             "dataset_sha256": dataset,
-            "channels": CHANNELS,
+            "channels": channels,
             "steps": STEPS,
             "exercises": EXERCISES,
         },
@@ -123,8 +126,14 @@ class Admin:
     def promote(self, version: str, reason: str = REASON):
         return self.client.post(f"{MODELS}/{version}/promote", json={"reason": reason}, headers=self.headers)
 
-    def rollback(self, reason: str = "Scores looked wrong in clinic.", to: str | None = None):
-        body = {"reason": reason} | ({"to_version": to} if to else {})
+    def rollback(
+        self,
+        reason: str = "Scores looked wrong in clinic.",
+        to: str | None = None,
+        *,
+        reference: bool = False,
+    ):
+        body = {"reason": reason, "reference": reference} | ({"to_version": to} if to else {})
         return self.client.post(f"{MODELS}/rollback", json=body, headers=self.headers)
 
     def in_production(self, sent: dict, *, rule_agreement: float = 0.7) -> str:
@@ -157,8 +166,12 @@ def test_the_rule_is_the_production_model_until_something_is_promoted(admin):
     registry = admin.get()
 
     assert registry["production"] == scoring.VERSION
-    assert [(m["version"], m["kind"], m["status"]) for m in registry["models"]] == [
-        (scoring.VERSION, "rule", "production")
+    # Beside it, the reference model that judges patients with a reference
+    # (migration 0021).
+    assert registry["reference_production"] == personal.VERSION
+    assert sorted((m["version"], m["kind"], m["status"]) for m in registry["models"]) == [
+        (personal.VERSION, "reference", "production"),
+        (scoring.VERSION, "rule", "production"),
     ]
     assert registry["history"] == []
 
@@ -261,7 +274,10 @@ def test_a_model_without_a_held_out_evaluation_is_refused(admin, db):
     response = admin.register(sent)
 
     assert (response.status_code, code(response)) == (422, "record_incomplete")
-    assert db.execute(select(ScoringModel)).scalars().all() == [db.get(ScoringModel, scoring.VERSION)]
+    assert sorted(m.version for m in db.execute(select(ScoringModel)).scalars()) == [
+        personal.VERSION,
+        scoring.VERSION,
+    ]
 
 
 def test_a_model_is_refused_when_a_subject_is_in_two_splits(admin, db):
@@ -411,7 +427,13 @@ def test_only_one_model_is_ever_in_production(admin, db):
 
     assert response.status_code == 200, response.text
     rows = {m.version: m.status for m in db.execute(select(ScoringModel)).scalars()}
-    assert rows == {scoring.VERSION: "retired", first: "retired", "rehab-cnn-2": "production"}
+    assert rows == {
+        scoring.VERSION: "retired",
+        first: "retired",
+        "rehab-cnn-2": "production",
+        # The reference model is in production beside it, untouched.
+        personal.VERSION: "production",
+    }
     with pytest.raises(DBAPIError):
         db.execute(text("UPDATE scoring_models SET status = 'production' WHERE version = 'rehab-cnn-1'"))
     db.rollback()
@@ -429,7 +451,8 @@ def test_evaluations_and_decisions_can_never_be_changed_or_deleted(admin, db):
         with pytest.raises(DBAPIError, match="append-only"):
             db.execute(text(statement))
         db.rollback()
-    assert len(db.execute(select(ModelEvaluation)).scalars().all()) == 2
+    # Its own, the rule's on the same set, and personal-2's (migration 0021).
+    assert len(db.execute(select(ModelEvaluation)).scalars().all()) == 3
     assert len(db.execute(select(ModelPromotion)).scalars().all()) == 1
 
 
@@ -690,3 +713,126 @@ def test_the_forward_pass_matches_a_hand_worked_network():
     # mean 14/3, max 6, exercise 10 -> 20.667; minus 3 -> logit 17.667.
     assert probability == pytest.approx(1 / (1 + np.exp(-(14 / 3 + 6 + 10 - 3))), abs=1e-6)
     assert model.probability_correct(values, np.ones_like(values), "push-ups") is None
+
+
+# --- The reference model (migration 0021) ----------------------------------------
+
+
+def reference_package(
+    version: str = "personal-3", *, agreement: float = 0.9, model: dict | None = None
+) -> dict:
+    """What `python -m rehab.personal --record` writes: no weights, its
+    numbers in the record."""
+    splits_text = json.dumps(SPLITS, indent=2) + "\n"
+    record = {
+        "model_version": version,
+        "kind": "reference",
+        "description": "Distance from the patient's own reference.",
+        "training_data": {
+            "dataset": "REHAB24-6",
+            "splits_sha256": hashlib.sha256(splits_text.encode()).hexdigest(),
+            "dataset_sha256": "d" * 64,
+            "channels": list(personal.CHANNELS),
+            "steps": personal.STEPS,
+            "exercises": ["arm-abduction"],
+            "reference_repetitions": 2,
+        },
+        "model": model
+        or {
+            "exercises": {"arm-abduction": {"cut": 1.5, "spreads": {"left_shoulder": 1.0, "trunk_lean": 0.5}}}
+        },
+        "test": {"repetitions": 60, "agreement": agreement, "balanced_accuracy": agreement},
+    }
+    return {"record": record, "splits": splits_text}
+
+
+def reference_eval_set(sent: dict) -> str:
+    return classifier.eval_set_name(sent["record"]["training_data"]) + ":reference-2"
+
+
+def test_a_reference_model_goes_through_the_same_gate_and_rolls_back(admin, db):
+    sent = reference_package()
+
+    registered = admin.register(sent)
+
+    assert registered.status_code == 201, registered.text
+    assert model(registered.json(), "personal-3")["kind"] == "reference"
+    stored = db.get(ScoringModel, "personal-3")
+    assert (stored.status, stored.weights, stored.weights_sha256) == ("candidate", None, None)
+    # It is compared with the current reference model, not with the rule.
+    assert code(admin.promote("personal-3")) == "incumbent_not_evaluated"
+    better = {"model_version": personal.VERSION, "eval_set": reference_eval_set(sent)}
+    admin.evaluate(personal.VERSION, better | {"metrics": {"repetitions": 60, "agreement": 0.95}})
+    assert code(admin.promote("personal-3")) == "not_better"
+    admin.evaluate(personal.VERSION, better | {"metrics": {"repetitions": 60, "agreement": 0.8}})
+
+    promoted = admin.promote("personal-3")
+
+    assert promoted.status_code == 200, promoted.text
+    registry = promoted.json()
+    assert (registry["production"], registry["reference_production"]) == (scoring.VERSION, "personal-3")
+    assert model(registry, personal.VERSION)["status"] == "retired"
+
+    rolled = admin.rollback(reference=True)
+
+    assert rolled.status_code == 200, rolled.text
+    registry = rolled.json()
+    assert (registry["production"], registry["reference_production"]) == (scoring.VERSION, personal.VERSION)
+    # Rolling back the model that scores sessions leaves the reference model alone.
+    assert code(admin.rollback()) == "nothing_to_roll_back_to"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            lambda s: s["record"].update(model={"exercises": {"squats": {"cut": -1, "spreads": {}}}}),
+            "model_unusable",
+        ),
+        (lambda s: s["record"]["training_data"].update(channels=CHANNELS), "model_unusable"),
+        (lambda s: s.update(weights_b64="AAAA", weights_sha256="0" * 64), "weights_unexpected"),
+    ],
+)
+def test_an_unusable_reference_model_is_refused(admin, db, change, expected):
+    sent = reference_package()
+    change(sent)
+
+    response = admin.register(sent)
+
+    assert (response.status_code, code(response)) == (422, expected)
+    assert db.get(ScoringModel, "personal-3") is None
+
+
+def test_a_classifier_is_never_registered_without_its_weights(admin):
+    sent = package()
+    del sent["weights_b64"], sent["weights_sha256"]
+
+    response = admin.register(sent)
+
+    assert (response.status_code, code(response)) == (422, "weights_missing")
+
+
+def test_the_classifier_judges_beside_the_reference_without_scoring_the_session(admin, client, make, db):
+    from tests.test_personal import detail, end, frames, send, with_reference  # noqa: PLC0415
+
+    # A production classifier that calls every repetition incorrect.
+    cnn = admin.in_production(package("rehab-cnn-std", says_correct=False, channels=list(personal.CHANNELS)))
+    arm = Arm(client, make)
+    with_reference(arm)
+
+    judged = send(arm, 1, frames(90.0))
+    summary = end(arm)["summary"]
+
+    # The reference scores it: the same movement as the reference is correct...
+    assert judged["judged_correct"] is True
+    assert (summary["scoring_version"], summary["form_score"]) == (personal.VERSION, 100)
+    # ...and the classifier's own verdict is kept beside it, for comparison.
+    session = detail(arm, arm.session_id)
+    assert session["classifier_version"] == cnn
+    rep = session["repetitions"][0]
+    assert (rep["judged_correct"], rep["classifier_correct"]) == (True, False)
+    assert rep["classifier_probability"] < scoring.CORRECT_FROM
+    stored = db.execute(
+        select(ExerciseSession).where(ExerciseSession.id == uuid.UUID(arm.session_id))
+    ).scalar_one()
+    assert (stored.scoring_version, stored.classifier_version) == (personal.VERSION, cnn)

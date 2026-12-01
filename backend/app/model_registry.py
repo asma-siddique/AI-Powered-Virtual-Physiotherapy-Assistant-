@@ -13,6 +13,11 @@ The rules it enforces:
   its records are still here, so no code has to be deployed.
 - Evaluation records and decisions are never changed or deleted; the
   database refuses (migration 0013).
+
+Two models are in production at any moment (migration 0021): the one that
+scores a session (the rule or a classifier) and the reference model that
+judges a repetition against a patient's own reference (app.personal). Each is
+promoted against, and rolled back to, models of its own kind only.
 """
 
 import base64
@@ -26,7 +31,7 @@ from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, classifier, clock, errors, scoring
+from app import audit, classifier, clock, errors, personal, scoring
 from app.bigdata import hub
 from app.model_schemas import (
     EvaluationIn,
@@ -40,7 +45,7 @@ from app.model_schemas import (
 from app.models import Account, ModelEvaluation, ModelPromotion, ScoringModel
 from app.schemas import PersonRef
 
-RULE, CLASSIFIER = "rule", "classifier"
+RULE, CLASSIFIER, REFERENCE = "rule", "classifier", "reference"
 CANDIDATE, PRODUCTION, RETIRED = "candidate", "production", "retired"
 SPLIT_NAMES = ("train", "val", "test")
 
@@ -49,9 +54,40 @@ def _refuse(code: str, message: str, **extra: Any) -> errors.ApiError:
     return errors.ApiError(status.HTTP_422_UNPROCESSABLE_CONTENT, code, message, **extra)
 
 
+def _is_reference(kind: str) -> bool:
+    return kind == REFERENCE
+
+
+def _production_query(reference: bool):
+    kind = ScoringModel.kind == REFERENCE if reference else ScoringModel.kind != REFERENCE
+    return select(ScoringModel).where(ScoringModel.status == PRODUCTION, kind)
+
+
 def production(db: Session) -> ScoringModel:
-    """The model that scores sessions started now."""
-    return db.execute(select(ScoringModel).where(ScoringModel.status == PRODUCTION)).scalar_one()
+    """The model that scores sessions started now (without a reference)."""
+    return db.execute(_production_query(False)).scalar_one()
+
+
+def reference_production(db: Session) -> ScoringModel | None:
+    """The reference model that judges sessions started now against a
+    patient's own reference; None when there is none."""
+    return db.execute(_production_query(True)).scalar_one_or_none()
+
+
+def reference_model(db: Session, version: str | None) -> dict[str, Any] | None:
+    """The numbers of the reference model registered under this version
+    (app.personal), or None when it is not one."""
+    model = get(db, version)
+    if model is None or model.kind != REFERENCE:
+        return None
+    return model.record["model"]
+
+
+def reference_covers(db: Session, exercise_slug: str) -> bool:
+    """Whether a patient's reference can judge sessions of this exercise
+    started now."""
+    model = reference_production(db)
+    return model is not None and personal.covers(model.record.get("model"), exercise_slug)
 
 
 def get(db: Session, version: str | None) -> ScoringModel | None:
@@ -78,8 +114,14 @@ def classifier_of(db: Session, version: str | None) -> classifier.Classifier | N
 
 
 def eval_set_of(record: dict[str, Any]) -> str:
-    """Names the held-out set a training record was scored on."""
-    return classifier.eval_set_name(record["training_data"])
+    """Names the held-out set a training record was scored on. A reference
+    model is scored on other repetitions than a classifier (those filmed the
+    app's way, judged against their recording's first correct ones), so its
+    set has a name of its own."""
+    name = classifier.eval_set_name(record["training_data"])
+    if record.get("kind") == REFERENCE:
+        name += f":reference-{int(record['training_data']['reference_repetitions'])}"
+    return name
 
 
 def _subjects(splits_text: str) -> dict[str, list[int]]:
@@ -144,22 +186,45 @@ def register(db: Session, admin: Account, sent: ModelRegistration, ip: str | Non
     if not subjects["train"] or not subjects["test"]:
         raise _refuse("splits_unreadable", "The splits need train and test subjects.")
 
-    try:
-        weights = base64.b64decode(sent.weights_b64, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise _refuse("weights_unreadable", "The weights could not be decoded.") from exc
-    if classifier.sha256(weights) != sent.weights_sha256:
-        raise _refuse("weights_mismatch", "The weights do not match their checksum.")
-    try:
-        model = classifier.load(weights)
-    except classifier.ModelFormatError as exc:
-        raise _refuse("weights_unreadable", str(exc)) from exc
-    if list(model.channels) != list(training.get("channels", [])) or list(model.exercises) != list(
-        training.get("exercises", [])
-    ):
-        raise _refuse("weights_mismatch", "The weights were not made from the model this record describes.")
-    if model.source_sha256 != record.get("weights_sha256") or model.steps != training.get("steps"):
-        raise _refuse("weights_mismatch", "The weights were not made from the model this record describes.")
+    kind = REFERENCE if record.get("kind") == REFERENCE else CLASSIFIER
+    weights: bytes | None = None
+    if kind == REFERENCE:
+        # Its numbers are in the record: checked here, since a record is only data.
+        problems = personal.problems_of(record.get("model"))
+        if (
+            list(training.get("channels", [])) != list(personal.CHANNELS)
+            or training.get("steps") != personal.STEPS
+        ):
+            problems.append("It was not made from the channels and steps the API keeps (app.personal).")
+        if problems:
+            raise _refuse("model_unusable", " ".join(problems))
+        if sent.weights_b64 is not None:
+            raise _refuse(
+                "weights_unexpected", "A reference model has no weights: its numbers are in its record."
+            )
+    else:
+        if sent.weights_b64 is None or sent.weights_sha256 is None:
+            raise _refuse("weights_missing", "A classifier is registered with the weights the API runs.")
+        try:
+            weights = base64.b64decode(sent.weights_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise _refuse("weights_unreadable", "The weights could not be decoded.") from exc
+        if classifier.sha256(weights) != sent.weights_sha256:
+            raise _refuse("weights_mismatch", "The weights do not match their checksum.")
+        try:
+            model = classifier.load(weights)
+        except classifier.ModelFormatError as exc:
+            raise _refuse("weights_unreadable", str(exc)) from exc
+        if list(model.channels) != list(training.get("channels", [])) or list(model.exercises) != list(
+            training.get("exercises", [])
+        ):
+            raise _refuse(
+                "weights_mismatch", "The weights were not made from the model this record describes."
+            )
+        if model.source_sha256 != record.get("weights_sha256") or model.steps != training.get("steps"):
+            raise _refuse(
+                "weights_mismatch", "The weights were not made from the model this record describes."
+            )
 
     if db.get(ScoringModel, version) is not None:
         raise errors.conflict("model_exists", f"{version} is already registered.")
@@ -167,11 +232,11 @@ def register(db: Session, admin: Account, sent: ModelRegistration, ip: str | Non
     now = clock.utcnow()
     row = ScoringModel(
         version=version,
-        kind=CLASSIFIER,
+        kind=kind,
         status=CANDIDATE,
         record=record,
         weights=weights,
-        weights_sha256=sent.weights_sha256,
+        weights_sha256=sent.weights_sha256 if weights is not None else None,
         registered_at=now,
         registered_by=admin.id,
     )
@@ -197,12 +262,18 @@ def register(db: Session, admin: Account, sent: ModelRegistration, ip: str | Non
         actor_id=admin.id,
         target_type="scoring_model",
         target_id=version,
-        detail={"eval_set": eval_set, "agreement": agreement, "weights_sha256": sent.weights_sha256},
+        detail={
+            "kind": kind,
+            "eval_set": eval_set,
+            "agreement": agreement,
+            "weights_sha256": row.weights_sha256,
+        },
         ip=ip,
     )
     db.commit()
-    # The weights file also goes to the object store, addressed by its checksum.
-    hub.model_registered(version, sent.weights_sha256, weights)
+    if weights is not None:
+        # The weights file also goes to the object store, addressed by its checksum.
+        hub.model_registered(version, sent.weights_sha256, weights)
     return row
 
 
@@ -261,11 +332,17 @@ def promote(db: Session, admin: Account, version: str, reason: str, ip: str | No
     ).scalar_one_or_none()
     if candidate is None:
         raise errors.not_found("Model not found.")
-    incumbent = db.execute(
-        select(ScoringModel).where(ScoringModel.status == PRODUCTION).with_for_update()
-    ).scalar_one()
-    if candidate.version == incumbent.version:
+    if candidate.status == PRODUCTION:
         raise errors.conflict("already_production", f"{version} is already the production model.")
+    # A candidate replaces the production model of its own kind: a reference
+    # model the reference model, anything else the model that scores sessions.
+    incumbent = db.execute(
+        _production_query(_is_reference(candidate.kind)).with_for_update()
+    ).scalar_one_or_none()
+    if incumbent is None:
+        raise errors.conflict(
+            "no_incumbent", "There is no production model of this kind to compare the candidate with."
+        )
 
     evaluation = _latest(db, candidate.version)
     if evaluation is None:
@@ -326,13 +403,26 @@ def promote(db: Session, admin: Account, version: str, reason: str, ip: str | No
 
 
 def rollback(
-    db: Session, admin: Account, reason: str, to_version: str | None, ip: str | None
+    db: Session,
+    admin: Account,
+    reason: str,
+    to_version: str | None,
+    ip: str | None,
+    *,
+    reference: bool = False,
 ) -> ModelPromotion:
     """Puts an earlier production model back. Everything it needs is already
-    stored, so this is immediate and needs no deployment."""
-    current = db.execute(
-        select(ScoringModel).where(ScoringModel.status == PRODUCTION).with_for_update()
-    ).scalar_one()
+    stored, so this is immediate and needs no deployment. Going back to a
+    named version rolls back the production model of that version's kind;
+    otherwise `reference` says which one."""
+    if to_version is not None:
+        named = get(db, to_version)
+        if named is None:
+            raise errors.not_found("Model not found.")
+        reference = _is_reference(named.kind)
+    current = db.execute(_production_query(reference).with_for_update()).scalar_one_or_none()
+    if current is None:
+        raise errors.conflict("nothing_to_roll_back_to", "There is no production model of this kind.")
     if to_version is None:
         last = db.execute(
             select(ModelPromotion)
@@ -472,7 +562,10 @@ def overview(db: Session) -> RegistryOut:
         )
 
     return RegistryOut(
-        production=next(m.version for m in models if m.status == PRODUCTION),
+        production=next(m.version for m in models if m.status == PRODUCTION and m.kind != REFERENCE),
+        reference_production=next(
+            (m.version for m in models if m.status == PRODUCTION and m.kind == REFERENCE), None
+        ),
         models=[
             ModelOut(
                 version=m.version,

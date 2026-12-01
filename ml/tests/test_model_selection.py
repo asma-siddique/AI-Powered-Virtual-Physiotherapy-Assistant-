@@ -175,3 +175,12 @@ def test_each_check_is_read_only_in_the_view_where_it_means_what_it_says():
     # For the abductions trunk lean is a sideways lean, seen from the front.
     assert thresholds.in_view({"trunk_lean": 4.0}, "arm-abduction", "front") == {"trunk_lean": 4.0}
     assert thresholds.in_view({"trunk_lean": 4.0}, "arm-abduction", "oblique") == {"trunk_lean": None}
+
+
+def test_the_app_measures_a_check_only_from_the_view_the_thresholds_were_learned_in():
+    from app import pose_features  # noqa: PLC0415  (on the path through rehab._backend)
+
+    from rehab import thresholds  # noqa: PLC0415
+
+    for key, view in pose_features.CHECK_VIEW.items():
+        assert thresholds.CHECK_VIEW[key] == view, key

@@ -4,7 +4,17 @@ from typing import Literal
 
 from fastapi import APIRouter, Request, Response, status
 
-from app import audit, clock, errors, plan_service, reference_service, report, review_service, session_service
+from app import (
+    audit,
+    clock,
+    errors,
+    plan_service,
+    reference_service,
+    report,
+    review_service,
+    session_service,
+    validation_service,
+)
 from app.bigdata import hub
 from app.deps import DbSession, PhysioUser, client_ip
 from app.session_schemas import (
@@ -12,6 +22,8 @@ from app.session_schemas import (
     FlaggedSession,
     ReferenceIn,
     ReferenceOut,
+    RepetitionLabelIn,
+    RepetitionLabelOut,
     SessionBrief,
     SessionDetail,
 )
@@ -32,7 +44,7 @@ def list_flagged_sessions(
 
 @router.get("/sessions/{session_id}", response_model=SessionDetail)
 def get_session(session_id: uuid.UUID, physio: PhysioUser, db: DbSession) -> SessionDetail:
-    return session_service.detail(db, review_service.session_of_patient(db, physio, session_id))
+    return session_service.detail(db, review_service.session_of_patient(db, physio, session_id), staff=True)
 
 
 @router.post("/sessions/{session_id}/review", response_model=SessionDetail)
@@ -42,7 +54,7 @@ def review_session(
     """Marks a flagged session as reviewed, which is the only thing that takes
     it out of the unreviewed queue."""
     session = review_service.mark_reviewed(db, physio, session_id, client_ip(request))
-    return session_service.detail(db, session)
+    return session_service.detail(db, session, staff=True)
 
 
 @router.get("/patients/{patient_id}/sessions", response_model=list[SessionBrief])
@@ -93,7 +105,7 @@ def save_session_note(
     """The physiotherapist's own note on a session of one of their patients.
     An empty note removes it."""
     session = review_service.set_note(db, physio, session_id, body.note, client_ip(request))
-    return session_service.detail(db, session)
+    return session_service.detail(db, session, staff=True)
 
 
 @router.get(
@@ -157,3 +169,19 @@ def export_patient_report(
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.put("/repetitions/{repetition_id}/label", response_model=RepetitionLabelOut)
+def label_repetition(
+    repetition_id: uuid.UUID, body: RepetitionLabelIn, physio: PhysioUser, request: Request, db: DbSession
+) -> RepetitionLabelOut:
+    """The physiotherapist's own judgment of a repetition they watched, kept
+    beside what the system said to validate the app on its own patients. It
+    never changes the repetition's tier, feedback or score."""
+    return validation_service.set_label(db, physio, repetition_id, body, client_ip(request))
+
+
+@router.delete("/repetitions/{repetition_id}/label", status_code=status.HTTP_204_NO_CONTENT)
+def remove_label(repetition_id: uuid.UUID, physio: PhysioUser, request: Request, db: DbSession) -> Response:
+    validation_service.remove_label(db, physio, repetition_id, client_ip(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

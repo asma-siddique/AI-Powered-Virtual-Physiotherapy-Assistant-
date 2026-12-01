@@ -20,15 +20,19 @@ the very function the API uses (app.personal.distance):
   balanced accuracy.
 
     python -m rehab.personal --data data/reps.npz --segmentation data/Segmentation.csv \\
-        --model models/rehab-cnn-202611121625-ae9b9741 --ship ../backend/app/personal_model.json
+        --model models/rehab-cnn-202611121625-ae9b9741 --record model_records/personal-2.json
 
 1. Cross-validation over the 8 non-test subjects, in the folds of
    rehab.crossval: each fold's spreads and cuts are learned on the other folds.
-2. Spreads and cuts learned on all 8 non-test subjects (what the API ships),
+2. Spreads and cuts learned on all 8 non-test subjects (what the API runs),
    scored once on the 2 test subjects, beside the production classifier on
    exactly the same repetitions when --model is given.
 
-writes evaluations/personal-2.json and, with --ship, the model the API loads.
+writes evaluations/personal-2.json and, with --record, the model's training
+record (kind "reference"). Like a classifier's, the record is registered under
+Admin > Scoring Models with the splits file, and judges patients only once an
+admin has promoted it past the current reference model on the same held-out
+set (US 4.3). Migration 0021 registered personal-2 from this record.
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ import numpy as np
 
 from rehab._backend import classifier, personal, scoring
 from rehab.crossval import subject_folds
-from rehab.metrics import evaluate
+from rehab.metrics import TARGET_AGREEMENT, evaluate
 from rehab.segmentation import read_segmentation
 from rehab.thresholds import view_of
 
@@ -232,6 +236,41 @@ def run(
     return report
 
 
+def record_of(report: dict, manifest: dict, version: str = personal.VERSION) -> dict:
+    """The training record of a reference model, as the registry takes it
+    (backend app.model_registry.register, kind "reference")."""
+    return {
+        "model_version": version,
+        "kind": "reference",
+        "created_at": report["created_at"],
+        "task": "Judge a repetition correct or incorrect by its distance from the patient's own "
+        "reference (the mean of repetitions a physiotherapist saw done correctly).",
+        "description": "Distance from the patient's own reference over the exercise's own joints and "
+        "checks, each in units of its learned spread; correct up to the exercise's learned cut.",
+        "training_data": {
+            "dataset": manifest["dataset"],
+            "segmentation_sha256": manifest["segmentation_sha256"],
+            "splits_sha256": manifest["splits_sha256"],
+            "landmarks_sha256": manifest.get("landmarks_sha256"),
+            "dataset_sha256": manifest.get("dataset_sha256"),
+            "channels": list(manifest["channels"]),
+            "steps": int(manifest["steps"]),
+            "exercises": list(report["model"]["exercises"]),
+            "reference_repetitions": report["reference_repetitions"],
+            "views": report["views"],
+        },
+        "model": {"exercises": report["model"]["exercises"]},
+        "cross_validation": report["cross_validation"],
+        "test": report["test"],
+        "classifier_on_the_same_repetitions": report.get("classifier_on_the_same_repetitions"),
+        "target_agreement": TARGET_AGREEMENT,
+        "meets_target_on_test": bool(report["test"]["agreement"] >= TARGET_AGREEMENT),
+        "limitations": "Tested with the reference and the judged repetitions from the same recording; "
+        "in the app the reference comes from an earlier session, which REHAB24-6 cannot test.",
+        "licence_note": "Learned on REHAB24-6 (CC BY-NC 4.0): academic, non-commercial use only.",
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -241,13 +280,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--model", type=Path, help="models/<version>, to compare on the same repetitions")
     parser.add_argument("--references", type=int, default=personal.REFERENCE_REPETITIONS)
     parser.add_argument("--out", type=Path, default=Path("evaluations") / f"{personal.VERSION}.json")
-    parser.add_argument("--ship", type=Path, help="also write the model the API loads here")
+    parser.add_argument("--record", type=Path, help="also write the model's training record here")
     args = parser.parse_args(argv)
     report = run(args.data, args.segmentation, args.model, args.references)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n")
-    if args.ship is not None:
-        args.ship.write_text(json.dumps(report["model"], indent=2) + "\n")
+    if args.record is not None:
+        manifest = json.loads(args.data.with_suffix(".json").read_text())
+        args.record.parent.mkdir(parents=True, exist_ok=True)
+        args.record.write_text(json.dumps(record_of(report, manifest), indent=2) + "\n")
     for name in ("cross_validation", "test"):
         m = report[name]
         print(

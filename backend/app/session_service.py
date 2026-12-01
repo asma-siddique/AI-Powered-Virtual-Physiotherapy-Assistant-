@@ -24,6 +24,7 @@ from app import (
     reference_service,
     scoring,
     severity,
+    validation_service,
 )
 from app.bigdata import hub
 from app.config import get_settings
@@ -214,24 +215,34 @@ def _close(db: Session, session: ExerciseSession, status_: str, patient: Account
     rows = list(
         db.execute(
             select(
-                SessionRepetition.tier, SessionRepetition.measures, SessionRepetition.correct_probability
+                SessionRepetition.tier,
+                SessionRepetition.measures,
+                SessionRepetition.correct_probability,
+                SessionRepetition.classifier_probability,
             ).where(SessionRepetition.session_id == session.id)
         )
     )
-    counts = Counter(tier for tier, _, _ in rows)
+    counts = Counter(tier for tier, _, _, _ in rows)
     session.totals = SessionTotals(
         repetitions=len(rows), **{tier: counts.get(tier, 0) for tier in severity.TIERS}
     ).model_dump()
-    judged = [probability for _, _, probability in rows if probability is not None]
+    judged = [probability for _, _, probability, _ in rows if probability is not None]
+    by_classifier = [probability for _, _, _, probability in rows if probability is not None]
     if judged:
-        # The session's classifier judged these repetitions as they came in.
+        # The session's scorer judged these repetitions as they came in.
         session.form_score, session.scored_repetitions = scoring.classifier_score(judged)
+    elif by_classifier and session.classifier_version is not None:
+        # The reference judged none (nothing measured in common with it), but
+        # the classifier did: it scores the session, and says so.
+        session.form_score, session.scored_repetitions = scoring.classifier_score(by_classifier)
+        session.scoring_version = session.classifier_version
+        session.reference_id = None
     else:
         # The rule scores it: it was the session's scorer from the start, or
         # no repetition reached the classifier (the app sent no frames). The
         # stored version always names what really produced the score.
         session.form_score, session.scored_repetitions = scoring.form_score(
-            (tier, measures) for tier, measures, _ in rows
+            (tier, measures) for tier, measures, _, _ in rows
         )
         session.scoring_version = scoring.VERSION
         session.reference_id = None
@@ -260,24 +271,44 @@ def summary(db: Session, session: ExerciseSession) -> SessionSummary | None:
     ).scalar_one_or_none()
     previous = None
     change = None
+    note = None
     if before is not None:
+        comparable = (
+            before.scoring_version == session.scoring_version and before.reference_id == session.reference_id
+        )
         previous = PreviousSession(
             id=before.id,
             ended_at=before.ended_at,
             repetitions=_stored_totals(db, before).repetitions,
             form_score=before.form_score,
+            scoring_version=before.scoring_version,
+            comparable=comparable,
         )
         if session.form_score is not None and before.form_score is not None:
-            change = session.form_score - before.form_score
+            if comparable:
+                change = session.form_score - before.form_score
+            else:
+                note = _why_not_comparable(before, session)
     return SessionSummary(
         duration_seconds=_seconds(session),
         totals=_stored_totals(db, session),
         form_score=session.form_score,
         scored_repetitions=session.scored_repetitions or 0,
         scoring_version=session.scoring_version,
+        reference_id=session.reference_id,
         previous=previous,
         score_change=change,
+        comparison_note=note,
     )
+
+
+def _why_not_comparable(before: ExerciseSession, session: ExerciseSession) -> str:
+    if before.scoring_version != session.scoring_version:
+        return (
+            f"Not compared: the last session was scored by {before.scoring_version}, this one by "
+            f"{session.scoring_version}, so a difference would not show progress."
+        )
+    return "Not compared: the two sessions were judged against different references."
 
 
 def brief(db: Session, session: ExerciseSession, template: ExerciseTemplate) -> SessionBrief:
@@ -293,6 +324,8 @@ def brief(db: Session, session: ExerciseSession, template: ExerciseTemplate) -> 
         totals=_stored_totals(db, session),
         form_score=session.form_score,
         scoring_version=session.scoring_version,
+        judged_against_reference=session.reference_id is not None,
+        reference_id=session.reference_id,
         flag_reasons=session.flag_reasons or [],
         reviewed_at=session.reviewed_at,
         pain_before=session.pain_before,
@@ -360,9 +393,12 @@ def history(
     return [brief(db, session, template) for session, template in rows]
 
 
-def detail(db: Session, session: ExerciseSession) -> SessionDetail:
-    """One session with every repetition it holds, in the order performed."""
+def detail(db: Session, session: ExerciseSession, *, staff: bool = False) -> SessionDetail:
+    """One session with every repetition it holds, in the order performed.
+    What review-only checks would have said is for staff only."""
     template = db.get(ExerciseTemplate, session.exercise_template_id)
+    supported = model_registry.reference_covers(db, template.slug)
+    labels = validation_service.labels_of(db, session.id) if staff else {}
     repetitions = db.execute(
         select(SessionRepetition, SessionRepetition.series.is_not(None))
         .where(SessionRepetition.session_id == session.id)
@@ -379,7 +415,9 @@ def detail(db: Session, session: ExerciseSession) -> SessionDetail:
         patient_note=session.patient_note,
         clinician_note=session.clinician_note,
         clinician_note_at=session.clinician_note_at,
-        reference_supported=template.slug in personal.CUTS,
+        reference_supported=supported,
+        classifier_version=session.classifier_version,
+        feedback_latency=validation_service.latency_of(session.feedback_ms),
         repetitions=[
             RepetitionDetail(
                 id=repetition.id,
@@ -390,7 +428,7 @@ def detail(db: Session, session: ExerciseSession) -> SessionDetail:
                 tier=repetition.tier,
                 feedback=repetition.feedback,
                 unmeasured=[key for key, value in repetition.measures.items() if value is None],
-                can_be_reference=bool(kept) and template.slug in personal.CUTS,
+                can_be_reference=bool(kept) and supported,
                 in_reference=str(repetition.id) in in_reference,
                 reference_distance=repetition.reference_distance,
                 judged_correct=(
@@ -398,6 +436,14 @@ def detail(db: Session, session: ExerciseSession) -> SessionDetail:
                     if repetition.correct_probability is None
                     else repetition.correct_probability >= scoring.CORRECT_FROM
                 ),
+                classifier_probability=repetition.classifier_probability,
+                classifier_correct=(
+                    None
+                    if repetition.classifier_probability is None
+                    else repetition.classifier_probability >= scoring.CORRECT_FROM
+                ),
+                review=(repetition.review or []) if staff else [],
+                label=validation_service.label_out(db, labels.get(repetition.id)) if staff else None,
             )
             for repetition, kept in repetitions
         ],
@@ -487,10 +533,20 @@ def start(
         abandoned.append(stale.id)
     db.flush()
 
-    # A patient with a reference for this exercise is judged against it;
-    # everyone else by the production model or the rule.
+    # A patient with a reference for this exercise is judged against it by
+    # the production reference model; everyone else by the production model
+    # or the rule. The production classifier judges every repetition either
+    # way, so its verdict is kept beside the reference's.
+    reference_model = model_registry.reference_production(db)
     reference = (
-        reference_service.current(db, patient.id, template.id) if template.slug in personal.CUTS else None
+        reference_service.current(db, patient.id, template.id)
+        if reference_model is not None and personal.covers(reference_model.record.get("model"), template.slug)
+        else None
+    )
+    scorer = model_registry.scorer_for(db, template.slug)
+    scorer_model = model_registry.get(db, scorer)
+    classifier_version = (
+        scorer if scorer_model is not None and scorer_model.kind == model_registry.CLASSIFIER else None
     )
     session = ExerciseSession(
         id=uuid.uuid4(),
@@ -511,10 +567,9 @@ def start(
         started_at=now,
         # Fixed here: promoting or rolling back a model later never changes
         # how a session already under way is scored.
-        scoring_version=(
-            personal.VERSION if reference is not None else model_registry.scorer_for(db, template.slug)
-        ),
+        scoring_version=reference_model.version if reference is not None else scorer,
         reference_id=reference.id if reference is not None else None,
+        classifier_version=classifier_version,
         precheck={
             "brightness": evidence.brightness,
             "held_ms": evidence.held_ms,
@@ -547,6 +602,8 @@ def start(
             "template_version": template.version,
             "prescription_revision": item.revision,
             "scoring_version": session.scoring_version,
+            "classifier_version": session.classifier_version,
+            "reference_id": str(session.reference_id) if session.reference_id else None,
         },
         ip=ip,
     )
@@ -570,11 +627,19 @@ def own_session(
     return session
 
 
-def end(db: Session, patient: Account, session_id: uuid.UUID, ip: str | None) -> ExerciseSession:
+def end(
+    db: Session,
+    patient: Account,
+    session_id: uuid.UUID,
+    ip: str | None,
+    feedback_ms: list[int] | None = None,
+) -> ExerciseSession:
     session = own_session(db, patient, session_id, lock=True)
     if session.status not in UNDER_WAY:
         # Ending twice (a double tap, a retry after a lost reply) changes nothing.
         return session
+    # How quickly feedback appeared, as the app measured it (US 3.4).
+    session.feedback_ms = list(feedback_ms) if feedback_ms else None
     # A patient may stop while paused: nobody is made to carry on after a RED.
     ended_while_paused = session.status == PAUSED
     _close(db, session, COMPLETED, patient)
@@ -638,6 +703,8 @@ class _Judged:
     def __init__(self) -> None:
         self.probability: float | None = None
         self.judged_by: str | None = None
+        # What the session's classifier made of it, whatever scores the session.
+        self.classifier_probability: float | None = None
         self.distance: float | None = None
         # The resampled angles to keep, for a reference later.
         self.series: list[list[float | None]] | None = None
@@ -670,21 +737,29 @@ def _judge(db: Session, session: ExerciseSession, sent: RepetitionIn) -> _Judged
         if kept < personal.STORED_SERIES:
             judged.series = personal.encode(values, mask)
 
-    if session.scoring_version == personal.VERSION and standard:
-        reference = db.get(ExerciseReference, session.reference_id)
-        distance = personal.distance_for(template.slug, values, mask, *personal.decode(reference.series))
-        if distance is not None:
-            judged.distance = round(distance, 3)
-            judged.probability = personal.probability_correct(distance, template.slug)
-            judged.judged_by = personal.VERSION
+    # The classifier judges every repetition its channels were sent for,
+    # whatever scores the session (a session started before migration 0020
+    # names it only as its scorer).
+    classifier_version = session.classifier_version or session.scoring_version
+    model = model_registry.classifier_of(db, classifier_version)
+    if model is not None and tuple(model.channels) == channels:
+        judged.classifier_probability = model.judge(sent.frames, template.slug)
+
+    reference_model = model_registry.reference_model(db, session.scoring_version)
+    if reference_model is not None:
+        if standard and session.reference_id is not None:
+            reference = db.get(ExerciseReference, session.reference_id)
+            distance = personal.distance_for(
+                reference_model, template.slug, values, mask, *personal.decode(reference.series)
+            )
+            if distance is not None:
+                judged.distance = round(distance, 3)
+                judged.probability = personal.probability_correct(reference_model, distance, template.slug)
+                judged.judged_by = session.scoring_version
         return judged
 
-    model = model_registry.classifier_of(db, session.scoring_version)
-    if model is None:
-        return judged
-    probability = model.judge(sent.frames, template.slug)
-    if probability is not None:
-        judged.probability, judged.judged_by = probability, session.scoring_version
+    if classifier_version == session.scoring_version and judged.classifier_probability is not None:
+        judged.probability, judged.judged_by = judged.classifier_probability, session.scoring_version
     return judged
 
 
@@ -754,6 +829,9 @@ def record_repetition(
         )
 
     tier, feedback, _ = severity.classify(sent.measures, session.checks)
+    # What review-only checks would have said: kept for the physiotherapist,
+    # never shown to the patient and never pausing (app.severity).
+    review = severity.review(sent.measures, session.checks)
     judged = _judge(db, session, sent)
     repetition = SessionRepetition(
         id=uuid.uuid4(),
@@ -771,6 +849,8 @@ def record_repetition(
         correct_probability=judged.probability,
         model_version=judged.judged_by,
         reference_distance=judged.distance,
+        classifier_probability=judged.classifier_probability,
+        review=review or None,
     )
     if judged.series is not None:
         repetition.series = judged.series

@@ -1,5 +1,6 @@
 """US 3.3 and 3.4 - storing repetitions, severity tiers and the safety pause."""
 
+import json
 import uuid
 
 import pytest
@@ -7,7 +8,7 @@ from sqlalchemy import select
 
 from app import disclaimer, pose, severity
 from app.models import AuditLog, ExerciseSession, ExerciseTemplate, SessionRepetition
-from tests.conftest import bearer, sign_in
+from tests.conftest import _load_migration, bearer, sign_in
 from tests.test_sessions import NOBODY, SESSIONS, Case
 
 TRUNK = {
@@ -513,3 +514,69 @@ def test_changing_the_thresholds_afterwards_does_not_change_this_session(arm, db
 
     assert (body["tier"], body["session_status"]) == ("amber", "active")
     assert arm.session()["checks"][0]["red"] == 20
+
+
+# --- Review-only checks (migration 0019) ------------------------------------------
+
+
+def _review_only(arm: Arm, db, check: dict) -> None:
+    """Marks one of the exercise's checks as not validated yet, then starts again."""
+    template = db.get(ExerciseTemplate, arm.exercise.id)
+    template.checks = [
+        {**c, "validated": False, "validation_note": None} if c["key"] == check["key"] else c
+        for c in template.checks
+    ]
+    db.commit()
+    arm.session_id = arm.begin()
+
+
+def test_a_check_that_is_not_validated_never_speaks_to_the_patient_or_pauses(arm, db):
+    _review_only(arm, db, TRUNK)
+
+    response = arm.rep(trunk_lean=25.0, elbow_bend=12.0)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    # Only the validated check decides: elbow AMBER at 12 is INFO here (10..20).
+    assert body["tier"] == "info"
+    assert [item["check"] for item in body["feedback"]] == ["elbow_bend"]
+    assert body["session_status"] == "active" and body["pause"] is None
+    # What it would have said is kept for the physiotherapist.
+    assert stored(db)[-1].review == [
+        {"check": "trunk_lean", "label": "Trunk lean", "would_be": "red", "value": 25.0, "unit": "degrees"}
+    ]
+
+
+def test_what_review_only_checks_would_have_said_is_for_staff_only(arm, db):
+    _review_only(arm, db, TRUNK)
+    arm.rep(trunk_lean=12.0)
+    arm.client.post(f"{SESSIONS}/{arm.session_id}/end", headers=arm.headers)
+
+    staff = arm.client.get(f"/api/v1/physio/sessions/{arm.session_id}", headers=arm.physio_headers).json()
+    own = arm.session()
+
+    assert staff["repetitions"][0]["review"] == [
+        {"check": "trunk_lean", "label": "Trunk lean", "would_be": "amber", "value": 12.0, "unit": "degrees"}
+    ]
+    assert staff["checks"][0]["validated"] is False
+    detail = arm.client.get(f"{SESSIONS}/{arm.session_id}/detail", headers=arm.headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["repetitions"][0]["review"] == []
+    assert "would_be" not in json.dumps(own)
+
+
+def test_the_migration_validates_only_checks_the_data_supports():
+    module = _load_migration("0019_review_only_checks")
+    learned_trunk = {**TRUNK, "info": 17.0, "amber": 19.0, "red": 21.0}
+
+    assert module._marked("leg-abduction", learned_trunk)["validated"] is True
+    assert "AUC 0.787" in module._marked("leg-abduction", learned_trunk)["validation_note"]
+    # An admin's own numbers are not what the evidence is about.
+    assert module._marked("leg-abduction", {**learned_trunk, "amber": 18.0})["validated"] is False
+    # No signal in REHAB24-6 for any arm abduction check.
+    assert (
+        module._marked("arm-abduction", {**TRUNK, "info": 2.5, "amber": 4.0, "red": None})["validated"]
+        is False
+    )
+    assert module._marked("wall-sit", TRUNK) == {**TRUNK, "validated": False, "validation_note": None}
+    assert sum(len(v) for v in module.VALIDATED.values()) == 4

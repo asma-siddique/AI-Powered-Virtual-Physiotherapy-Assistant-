@@ -22,22 +22,26 @@ is correct up to its exercise's cut.
 
 Channels, spreads and cuts were all learned on the 8 non-test subjects of
 REHAB24-6 and scored once on the 2 test subjects (ml/rehab/personal.py). They
-ship as personal_model.json, a copy of ml/evaluations/personal-2.json's model
-(tests/test_personal.py holds the two equal).
+are a model like any other and live in the model registry (kind "reference",
+migration 0021): registered with their held-out evaluation, promoted only
+through the same gate as a classifier, and rolled back without deploying code
+(US 4.3). A session keeps the version it started with. Here are only the
+calculations; the numbers come with each call.
 
 Like the classifier, this only decides whether a repetition was done
 correctly, and so the form score. The RED / AMBER / INFO tiers and the safety
 pause stay with the thresholds.
 """
 
-import json
-from collections.abc import Sequence
-from pathlib import Path
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
 from app.classifier import ANGLE_SCALE, resample
 
+# The reference model shipped with migration 0021. Which one judges a session
+# is the registry's production reference model, not this name.
 VERSION = "personal-2"
 
 # The channels of every frame, in order: both sides of each joint angle, then
@@ -59,14 +63,6 @@ STORED_SERIES = 10
 # The smallest spread a channel can have, in degrees: below it, measurement
 # noise would count as a real difference.
 MIN_SPREAD = 0.5
-
-MODEL_FILE = Path(__file__).with_name("personal_model.json")
-MODEL = json.loads(MODEL_FILE.read_text(encoding="utf-8"))
-if MODEL["version"] != VERSION:
-    raise RuntimeError(f"{MODEL_FILE.name} is for {MODEL['version']}, not {VERSION}")
-
-# Per exercise: the cut, and each of its channels with its spread in degrees.
-CUTS: dict[str, float] = {slug: float(entry["cut"]) for slug, entry in MODEL["exercises"].items()}
 
 
 def series_of(frames: Sequence[Sequence[float | None]]) -> tuple[np.ndarray, np.ndarray]:
@@ -128,24 +124,62 @@ def distance(
     return float(scaled[both].mean())
 
 
+def covers(model: Mapping[str, Any] | None, exercise: str) -> bool:
+    """Whether a reference model can judge this exercise."""
+    return model is not None and exercise in model.get("exercises", {})
+
+
 def distance_for(
-    exercise: str, values: np.ndarray, mask: np.ndarray, reference: np.ndarray, reference_mask: np.ndarray
+    model: Mapping[str, Any],
+    exercise: str,
+    values: np.ndarray,
+    mask: np.ndarray,
+    reference: np.ndarray,
+    reference_mask: np.ndarray,
 ) -> float | None:
-    """The distance as the shipped model measures it for this exercise; None
-    for an exercise it has no channels for."""
-    entry = MODEL["exercises"].get(exercise)
+    """The distance as this reference model measures it for this exercise;
+    None for an exercise it has no channels for."""
+    entry = model["exercises"].get(exercise)
     if entry is None:
         return None
     channels = [CHANNELS.index(name) for name in entry["spreads"]]
     return distance(values, mask, reference, reference_mask, channels, list(entry["spreads"].values()))
 
 
-def probability_correct(distance_value: float, exercise: str) -> float | None:
+def probability_correct(model: Mapping[str, Any], distance_value: float, exercise: str) -> float | None:
     """The distance as a number from 0 to 1 that is at least 0.5 exactly when
     the repetition is within the exercise's cut, so the form score is built
     the same way as a classifier's (app.scoring.classifier_score). None for an
     exercise without a cut."""
-    cut = CUTS.get(exercise)
-    if cut is None:
+    entry = model["exercises"].get(exercise)
+    if entry is None:
         return None
+    cut = float(entry["cut"])
     return cut / (cut + distance_value)
+
+
+def problems_of(model: Any) -> list[str]:
+    """Why a reference model could not be used, if anything: checked before
+    one is registered, since an uploaded record is only data."""
+    if not isinstance(model, Mapping) or not isinstance(model.get("exercises"), Mapping):
+        return ["The record has no model: it needs the cut and spreads of each exercise."]
+    if not model["exercises"]:
+        return ["The model judges no exercise."]
+    problems = []
+    for slug, entry in model["exercises"].items():
+        try:
+            cut = float(entry["cut"])
+            spreads = {str(k): float(v) for k, v in entry["spreads"].items()}
+        except (KeyError, TypeError, ValueError, AttributeError):
+            problems.append(f"{slug}: needs a cut and the spread of each channel.")
+            continue
+        if not cut > 0:
+            problems.append(f"{slug}: the cut must be above 0.")
+        unknown = sorted(set(spreads) - set(CHANNELS))
+        if unknown:
+            problems.append(f"{slug}: unknown channels {', '.join(unknown)}.")
+        if not spreads:
+            problems.append(f"{slug}: no channels.")
+        if any(not v >= MIN_SPREAD for v in spreads.values()):
+            problems.append(f"{slug}: every spread must be at least {MIN_SPREAD} degrees.")
+    return problems

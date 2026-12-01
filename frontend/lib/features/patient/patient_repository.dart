@@ -168,8 +168,16 @@ class PatientRepository {
         as Map<String, dynamic>,
   );
 
-  Future<ExerciseSession> endSession(String id) async =>
-      ExerciseSession.fromJson(
-        await _api.post('/patient/sessions/$id/end') as Map<String, dynamic>,
-      );
+  /// Ends the session, with how many milliseconds each repetition's
+  /// feedback took to appear on screen (US 3.4), when they were measured.
+  Future<ExerciseSession> endSession(
+    String id, {
+    List<int> feedbackMs = const [],
+  }) async => ExerciseSession.fromJson(
+    await _api.post(
+          '/patient/sessions/$id/end',
+          body: feedbackMs.isEmpty ? null : {'feedback_ms': feedbackMs},
+        )
+        as Map<String, dynamic>,
+  );
 }

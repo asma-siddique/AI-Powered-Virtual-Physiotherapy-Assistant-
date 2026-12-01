@@ -8,7 +8,7 @@ from fastapi import status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, clock, errors, personal, plan_service
+from app import audit, clock, errors, model_registry, personal, plan_service
 from app.exercise_schemas import ExerciseBrief
 from app.models import Account, ExerciseReference, ExerciseSession, ExerciseTemplate, SessionRepetition
 from app.schemas import PersonRef
@@ -90,7 +90,7 @@ def set_reference(
     if len(templates) != 1:
         raise _refuse("reference_mixed_exercises", "Choose two repetitions of the same exercise.")
     template = db.get(ExerciseTemplate, templates.pop())
-    if template.slug not in personal.CUTS:
+    if not model_registry.reference_covers(db, template.slug):
         raise _refuse(
             "reference_unsupported",
             f"{template.name} cannot be judged against a reference yet: there is no cut for it.",

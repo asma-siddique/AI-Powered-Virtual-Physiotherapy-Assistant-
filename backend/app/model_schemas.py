@@ -10,14 +10,16 @@ from app.schemas import PersonRef
 class ModelRegistration(BaseModel):
     """A trained model as `python -m rehab.export` writes it (ml/): its
     training record, the subject-wise splits it was trained with, and the
-    weights the API runs."""
+    weights the API runs. A reference model (`python -m rehab.personal
+    --record`, kind "reference" in its record) has no weights: its numbers
+    are in the record."""
 
     record: dict[str, Any]
     # The splits file exactly as it is on disk, so its checksum can be
     # compared with the one in the record.
     splits: str = Field(max_length=200_000)
-    weights_b64: str = Field(max_length=8_000_000)
-    weights_sha256: str = Field(min_length=64, max_length=64)
+    weights_b64: str | None = Field(default=None, max_length=8_000_000)
+    weights_sha256: str | None = Field(default=None, min_length=64, max_length=64)
 
 
 class EvaluationIn(BaseModel):
@@ -61,7 +63,8 @@ class EvaluationOut(BaseModel):
 
 class ModelOut(BaseModel):
     version: str
-    # rule | classifier
+    # rule | classifier: what scores a session; reference: how a repetition
+    # is judged against a patient's own reference.
     kind: str
     # candidate | production | retired
     status: str
@@ -82,6 +85,9 @@ class RollbackIn(BaseModel):
     reason: str = Field(min_length=5, max_length=300)
     # The earlier production model to go back to; the last one when not given.
     to_version: str | None = Field(default=None, max_length=80)
+    # Which production model to roll back when to_version is not given: the
+    # reference model instead of the one that scores sessions.
+    reference: bool = False
 
 
 class PromotionOut(BaseModel):
@@ -100,6 +106,9 @@ class PromotionOut(BaseModel):
 
 
 class RegistryOut(BaseModel):
+    # What scores a session without a reference: the rule or a classifier.
     production: str
+    # How a repetition is judged against a patient's own reference, if any.
+    reference_production: str | None = None
     models: list[ModelOut]
     history: list[PromotionOut]

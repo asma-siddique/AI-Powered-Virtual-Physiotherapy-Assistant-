@@ -27,6 +27,7 @@ from app.models import (
     PatientAssignment,
     PlanExercise,
     ReminderSettings,
+    RepetitionLabel,
     Role,
     SessionRepetition,
 )
@@ -45,6 +46,7 @@ PROTECTED = {
     "plan_exercises",
     "prescription_edits",
     "reminder_settings",
+    "repetition_labels",
     "session_reminders",
     "session_repetitions",
 }
@@ -61,7 +63,14 @@ EXEMPT = {
     "model_promotions": "admins' decisions about models; nothing about any patient",
 }
 # The clinical tables: what a patient did and was prescribed.
-CLINICAL = [ExercisePlan, PlanExercise, ExerciseSession, SessionRepetition, ExerciseReference]
+CLINICAL = [
+    ExercisePlan,
+    PlanExercise,
+    ExerciseSession,
+    SessionRepetition,
+    ExerciseReference,
+    RepetitionLabel,
+]
 # Rows each test person has in each of them: two repetitions make the reference.
 PER_PERSON = {SessionRepetition: 2}
 
@@ -143,6 +152,12 @@ class Person:
             headers=physio_headers,
         )
         assert reference.status_code == 201, reference.text
+        labelled = client.put(
+            f"/api/v1/physio/repetitions/{repetitions[0]}/label",
+            json={"correct": True, "tier": "ok"},
+            headers=physio_headers,
+        )
+        assert labelled.status_code == 200, labelled.text
         saved = client.put(
             "/api/v1/patient/reminders", json={"utc_offset_minutes": 300}, headers=self.headers
         )

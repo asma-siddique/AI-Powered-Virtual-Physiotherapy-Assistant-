@@ -19,6 +19,7 @@ from app.routers import (
     admin_exercises,
     admin_models,
     admin_users,
+    admin_validation,
     auth,
     chat,
     feedback,
@@ -87,6 +88,7 @@ def create_app() -> FastAPI:
     api.include_router(admin_users.router)
     api.include_router(admin_exercises.router)
     api.include_router(admin_models.router)
+    api.include_router(admin_validation.router)
     api.include_router(physio_plans.router)
     api.include_router(physio_sessions.router)
     api.include_router(notifications.router)

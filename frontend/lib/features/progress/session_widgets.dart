@@ -294,6 +294,7 @@ Future<void> showSessionDetail(
   Widget Function(BuildContext context, SessionDetail session)? footer,
   Future<void> Function(SessionDetail session, List<String> repetitionIds)?
   onMakeReference,
+  LabelRepetition? onLabel,
 }) => showDialog<void>(
   context: context,
   builder: (context) => _SessionDetailDialog(
@@ -301,11 +302,31 @@ Future<void> showSessionDetail(
     patientName: patientName,
     footer: footer,
     onMakeReference: onMakeReference,
+    onLabel: onLabel,
   ),
 );
 
+/// Saves a physiotherapist's label of a repetition, or removes it (null).
+typedef LabelRepetition =
+    Future<void> Function(RepetitionDetail repetition, RepetitionLabel? label);
+
 /// How many repetitions make a reference (backend app/personal.py).
 const referenceRepetitions = 2;
+
+/// How often the classifier, run beside the reference, agreed with it.
+String _secondOpinion(SessionDetail session) {
+  final both = [
+    for (final r in session.repetitions)
+      if (r.judgedCorrect != null && r.classifierCorrect != null) r,
+  ];
+  if (both.isEmpty) {
+    return 'The model ${session.classifierVersion} judged no repetition '
+        'beside it.';
+  }
+  final agreed = both.where((r) => r.judgedCorrect == r.classifierCorrect);
+  return 'The model ${session.classifierVersion}, run beside it as a second '
+      'opinion, agreed on ${agreed.length} of ${both.length} repetitions.';
+}
 
 class _SessionDetailDialog extends StatefulWidget {
   const _SessionDetailDialog({
@@ -313,8 +334,10 @@ class _SessionDetailDialog extends StatefulWidget {
     this.patientName,
     this.footer,
     this.onMakeReference,
+    this.onLabel,
   });
 
+  final LabelRepetition? onLabel;
   final Future<SessionDetail> Function() load;
   final String? patientName;
   final Widget Function(BuildContext context, SessionDetail session)? footer;
@@ -333,6 +356,30 @@ class _SessionDetailDialogState extends State<_SessionDetailDialog> {
   bool _saving = false;
   String? _referenceError;
   String? _referenceDone;
+
+  String? _labelError;
+
+  Future<void> _label(
+    SessionDetail session,
+    RepetitionDetail repetition,
+  ) async {
+    final result = await showDialog<_LabelResult>(
+      context: context,
+      builder: (context) =>
+          _LabelDialog(session: session, repetition: repetition),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await widget.onLabel!(repetition, result.label);
+      if (!mounted) return;
+      setState(() {
+        _labelError = null;
+        _session = widget.load();
+      });
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _labelError = error.message);
+    }
+  }
 
   bool _picking(SessionDetail session) =>
       widget.onMakeReference != null &&
@@ -573,6 +620,10 @@ class _SessionDetailDialogState extends State<_SessionDetailDialog> {
                   const SizedBox(height: 4),
                   for (final repetition in entry.value)
                     _RepetitionRow(
+                      checks: session.checks,
+                      onLabel: widget.onLabel == null || session.isUnderWay
+                          ? null
+                          : () => _label(session, repetition),
                       repetition: repetition,
                       exercise: HoloExercise.of(
                         session.exercise.slug,
@@ -597,6 +648,40 @@ class _SessionDetailDialogState extends State<_SessionDetailDialog> {
                               '(${session.scoringVersion}).'
                         : 'Scored with ${session.scoringVersion}.',
                     key: const Key('detail-scored-with'),
+                    style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                  ),
+                  if (session.judgedAgainstReference &&
+                      session.classifierVersion != null)
+                    Text(
+                      _secondOpinion(session),
+                      key: const Key('detail-second-opinion'),
+                      style: text.bodySmall?.copyWith(
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                ],
+                if (session.feedbackLatency case final latency?) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    latency.sentence,
+                    key: const Key('detail-feedback-time'),
+                    style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                  ),
+                ],
+                if (_labelError != null) ...[
+                  const SizedBox(height: 8),
+                  InlineBanner(
+                    key: const Key('label-error'),
+                    message: _labelError!,
+                  ),
+                ],
+                if (session.checks.any((c) => !c.validated)) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Review only (not yet validated, never shown to the '
+                    'patient): '
+                    '${session.checks.where((c) => !c.validated).map((c) => c.label).join(', ')}.',
+                    key: const Key('detail-review-only'),
                     style: text.bodySmall?.copyWith(color: AppColors.textMuted),
                   ),
                 ],
@@ -696,12 +781,18 @@ class _ReferencePicker extends StatelessWidget {
 class _RepetitionRow extends StatelessWidget {
   const _RepetitionRow({
     required this.repetition,
+    this.checks = const [],
     this.exercise,
     this.picked,
     this.onPicked,
+    this.onLabel,
   });
 
   final RepetitionDetail repetition;
+  final List<SessionCheck> checks;
+
+  /// Opens the physiotherapist's label of it; null when they cannot label.
+  final VoidCallback? onLabel;
   final HoloExercise? exercise;
 
   /// Whether it is ticked for the reference; null when it cannot be ticked.
@@ -775,6 +866,17 @@ class _RepetitionRow extends StatelessWidget {
                     style: text.bodySmall?.copyWith(color: AppColors.textMuted),
                   ),
                 ],
+                if (repetition.referenceDistance != null &&
+                    repetition.classifierCorrect != null)
+                  Text(
+                    'Model (second opinion): '
+                    '${repetition.classifierCorrect! ? 'correct' : 'incorrect'}'
+                    '${repetition.classifierCorrect == repetition.judgedCorrect ? ', agrees' : ', disagrees'}',
+                    key: Key(
+                      'rep-model-${repetition.setNumber}-${repetition.repNumber}',
+                    ),
+                    style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                  ),
                 if (repetition.feedback.isNotEmpty ||
                     repetition.unmeasured.isNotEmpty)
                   const SizedBox(height: 6),
@@ -788,6 +890,51 @@ class _RepetitionRow extends StatelessWidget {
                     'Not in view: ${repetition.unmeasured.join(', ').replaceAll('_', ' ')}',
                     style: text.bodySmall?.copyWith(color: AppColors.textMuted),
                   ),
+                if (repetition.label case final label?) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _labelText(label, checks),
+                    key: Key(
+                      'rep-label-${repetition.setNumber}-${repetition.repNumber}',
+                    ),
+                    style: text.bodySmall?.copyWith(
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                if (onLabel != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: Key(
+                        'label-rep-${repetition.setNumber}-${repetition.repNumber}',
+                      ),
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: onLabel,
+                      icon: const Icon(Icons.fact_check_outlined, size: 16),
+                      label: Text(
+                        repetition.label == null ? 'Label' : 'Change label',
+                      ),
+                    ),
+                  ),
+                if (repetition.review.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Review only, not shown to the patient: '
+                    '${repetition.review.map(_reviewText).join('; ')}',
+                    key: Key(
+                      'rep-review-${repetition.setNumber}-${repetition.repNumber}',
+                    ),
+                    style: text.bodySmall?.copyWith(
+                      color: AppColors.textMuted,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -816,11 +963,199 @@ class _RepetitionRow extends StatelessWidget {
   }
 }
 
-/// One scored session on the trend.
-typedef TrendPoint = ({DateTime at, int score});
+/// "Your label: incorrect, AMBER (Knee alignment)".
+String _labelText(RepetitionLabel label, List<SessionCheck> checks) {
+  final names = {for (final c in checks) c.key: c.label};
+  final wrong = label.wrongChecks.map((k) => names[k] ?? k).join(', ');
+  return 'Physiotherapist label: '
+      '${label.correct ? 'done correctly' : 'incorrect'}'
+      '${label.tier == null ? '' : ', ${label.tier!.name.toUpperCase()}'}'
+      '${wrong.isEmpty ? '' : ' ($wrong)'}'
+      '${label.labelledBy.isEmpty ? '' : ' by ${label.labelledBy}'}';
+}
+
+/// What the label dialog came to: a label to save, or null to remove it.
+class _LabelResult {
+  const _LabelResult(this.label);
+
+  final RepetitionLabel? label;
+}
+
+/// The physiotherapist's own judgment of one repetition they watched. It is
+/// kept beside what the system said, to validate the app on its own
+/// patients, and never changes the repetition's tier or score.
+class _LabelDialog extends StatefulWidget {
+  const _LabelDialog({required this.session, required this.repetition});
+
+  final SessionDetail session;
+  final RepetitionDetail repetition;
+
+  @override
+  State<_LabelDialog> createState() => _LabelDialogState();
+}
+
+class _LabelDialogState extends State<_LabelDialog> {
+  late bool? _correct = widget.repetition.label?.correct;
+  late FeedbackTier? _tier = widget.repetition.label?.tier;
+  late final _wrong = <String>{...?widget.repetition.label?.wrongChecks};
+  late final _note = TextEditingController(
+    text: widget.repetition.label?.note ?? '',
+  );
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final rep = widget.repetition;
+    return AlertDialog(
+      key: const Key('label-dialog'),
+      title: Text('Set ${rep.setNumber}, repetition ${rep.repNumber}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Your own judgment of what you saw. It is kept beside what the '
+              'app said, to check the app against physiotherapists, and '
+              'changes nothing the patient was told.',
+              style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+            ),
+            const SizedBox(height: 12),
+            Text('Done correctly?', style: text.titleSmall),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  key: const Key('label-correct'),
+                  label: const Text('Correct'),
+                  selected: _correct == true,
+                  onSelected: (_) => setState(() {
+                    _correct = true;
+                    _wrong.clear();
+                  }),
+                ),
+                ChoiceChip(
+                  key: const Key('label-incorrect'),
+                  label: const Text('Incorrect'),
+                  selected: _correct == false,
+                  onSelected: (_) => setState(() => _correct = false),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text('How serious would you call it?', style: text.titleSmall),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final tier in FeedbackTier.values)
+                  ChoiceChip(
+                    key: Key('label-tier-${tier.name}'),
+                    label: Text(
+                      tier == FeedbackTier.ok
+                          ? 'Fine'
+                          : tier.name.toUpperCase(),
+                    ),
+                    selected: _tier == tier,
+                    onSelected: (on) =>
+                        setState(() => _tier = on ? tier : null),
+                  ),
+              ],
+            ),
+            if (_correct == false && widget.session.checks.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text('What went wrong?', style: text.titleSmall),
+              for (final check in widget.session.checks)
+                CheckboxListTile(
+                  key: Key('label-check-${check.key}'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: _wrong.contains(check.key),
+                  title: Text(check.label),
+                  onChanged: (on) => setState(
+                    () => on == true
+                        ? _wrong.add(check.key)
+                        : _wrong.remove(check.key),
+                  ),
+                ),
+            ],
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('label-note'),
+              controller: _note,
+              maxLength: 300,
+              decoration: const InputDecoration(labelText: 'Note (optional)'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (rep.label != null)
+          TextButton(
+            key: const Key('remove-label'),
+            onPressed: () =>
+                Navigator.of(context).pop(const _LabelResult(null)),
+            child: const Text('Remove label'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('save-label'),
+          onPressed: _correct == null
+              ? null
+              : () => Navigator.of(context).pop(
+                  _LabelResult(
+                    RepetitionLabel(
+                      correct: _correct!,
+                      tier: _tier,
+                      wrongChecks: _correct! ? const [] : _wrong.toList(),
+                      note: _note.text.trim().isEmpty
+                          ? null
+                          : _note.text.trim(),
+                    ),
+                  ),
+                ),
+          child: const Text('Save label'),
+        ),
+      ],
+    );
+  }
+}
+
+/// "Trunk lean 25.0 degrees (would be RED)".
+String _reviewText(ReviewObservation item) =>
+    '${item.label} ${item.value.toStringAsFixed(1)} ${item.unit} '
+    '(would be ${item.wouldBe.name.toUpperCase()})';
+
+/// One scored session on the trend, and which way it was scored
+/// (SessionBrief.scoredBy): scores produced differently are not joined.
+typedef TrendPoint = ({DateTime at, int score, String scoredBy});
+
+/// The trend's points from the last change of scorer on: the only ones that
+/// can be compared with each other.
+List<TrendPoint> comparableTail(List<TrendPoint> points) {
+  if (points.isEmpty) return points;
+  var start = points.length - 1;
+  while (start > 0 && points[start - 1].scoredBy == points.last.scoredBy) {
+    start--;
+  }
+  return points.sublist(start);
+}
 
 /// Form score across sessions. Only sessions that have a score are plotted,
-/// at their own date: nothing is drawn for a day without one.
+/// at their own date: nothing is drawn for a day without one. Where the way
+/// sessions are scored changes (another model, the patient's reference), the
+/// line breaks and a dashed mark shows it: the two sides are not comparable.
 class TrendChart extends StatelessWidget {
   const TrendChart({super.key, required this.points, this.height = 220});
 
@@ -913,40 +1248,64 @@ class _TrendPainter extends CustomPainter {
     final offsets = [
       for (final point in points) Offset(x(point.at), y(point.score)),
     ];
-    final path = Path()..moveTo(offsets.first.dx, offsets.first.dy);
-    for (var i = 1; i < offsets.length; i++) {
-      final a = offsets[i - 1];
-      final b = offsets[i];
-      final mid = (a.dx + b.dx) / 2;
-      path.cubicTo(mid, a.dy, mid, b.dy, b.dx, b.dy);
+    // One line per run of sessions scored the same way.
+    final runs = <List<Offset>>[];
+    for (final (i, at) in offsets.indexed) {
+      if (i == 0 || points[i].scoredBy != points[i - 1].scoredBy) {
+        if (i > 0) {
+          // A dashed mark where the scoring changed.
+          final mx = (offsets[i - 1].dx + at.dx) / 2;
+          final dash = Paint()
+            ..color = AppColors.textMuted
+            ..strokeWidth = 1.5;
+          for (var dy = plot.top; dy < plot.bottom; dy += 8) {
+            canvas.drawLine(
+              Offset(mx, dy),
+              Offset(mx, (dy + 4).clamp(plot.top, plot.bottom)),
+              dash,
+            );
+          }
+        }
+        runs.add([]);
+      }
+      runs.last.add(at);
     }
-    if (offsets.length > 1) {
-      final fill = Path.from(path)
-        ..lineTo(offsets.last.dx, plot.bottom)
-        ..lineTo(offsets.first.dx, plot.bottom)
-        ..close();
+    for (final run in runs) {
+      final path = Path()..moveTo(run.first.dx, run.first.dy);
+      for (var i = 1; i < run.length; i++) {
+        final a = run[i - 1];
+        final b = run[i];
+        final mid = (a.dx + b.dx) / 2;
+        path.cubicTo(mid, a.dy, mid, b.dy, b.dx, b.dy);
+      }
+      if (run.length > 1) {
+        final fill = Path.from(path)
+          ..lineTo(run.last.dx, plot.bottom)
+          ..lineTo(run.first.dx, plot.bottom)
+          ..close();
+        canvas.drawPath(
+          fill,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                AppColors.primaryMint.withValues(alpha: 0.22),
+                AppColors.primaryMint.withValues(alpha: 0),
+              ],
+            ).createShader(plot),
+        );
+      }
       canvas.drawPath(
-        fill,
+        path,
         Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              AppColors.primaryMint.withValues(alpha: 0.22),
-              AppColors.primaryMint.withValues(alpha: 0),
-            ],
-          ).createShader(plot),
+          ..color = AppColors.primary
+          ..strokeWidth = 3
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
       );
     }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = AppColors.primary
-        ..strokeWidth = 3
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
     for (final (i, at) in offsets.indexed) {
       final last = i == offsets.length - 1;
       if (last) {
