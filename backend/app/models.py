@@ -436,6 +436,9 @@ class ExerciseSession(Base):
     # optional: empty means they chose not to answer, never 0.
     pain_before: Mapped[int | None] = mapped_column(SmallInteger)
     pain_after: Mapped[int | None] = mapped_column(SmallInteger)
+    # Repetitions the app counted but the API did not judge, because the
+    # camera was tracked too slowly to trust them (SCRUM-345).
+    slow_tracking_repetitions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     patient_note: Mapped[str | None] = mapped_column(String(500))
     # The physiotherapist's own note on the session.
     clinician_note: Mapped[str | None] = mapped_column(String(2000))

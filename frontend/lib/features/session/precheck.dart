@@ -24,6 +24,7 @@ class PrecheckRequirements {
     this.sideMaxRatio = 0.35,
     this.minTrunkSize = 0,
     this.maxCentreOffset = 1,
+    this.minFrameRate = 0,
   });
 
   factory PrecheckRequirements.fromJson(Map<String, dynamic> json) =>
@@ -48,6 +49,7 @@ class PrecheckRequirements {
         sideMaxRatio: (json['side_max_ratio'] as num?)?.toDouble() ?? 0.35,
         minTrunkSize: (json['min_trunk_size'] as num?)?.toDouble() ?? 0,
         maxCentreOffset: (json['max_centre_offset'] as num?)?.toDouble() ?? 1,
+        minFrameRate: (json['min_frame_rate'] as num?)?.toDouble() ?? 0,
       );
 
   final String itemId;
@@ -79,6 +81,10 @@ class PrecheckRequirements {
   /// picture, as a share of its width: off to one side, the body is filmed
   /// at a slant.
   final double maxCentreOffset;
+
+  /// Below this many frames a second, repetitions are not counted or judged
+  /// (SCRUM-345). 0 when the server does not say.
+  final double minFrameRate;
 }
 
 /// Which way the patient faces the camera. Some checks only measure what
@@ -401,6 +407,7 @@ class ExerciseSession {
     this.pause,
     this.series,
     this.summary,
+    this.slowTrackingRepetitions = 0,
   });
 
   factory ExerciseSession.fromJson(Map<String, dynamic> json) =>
@@ -419,6 +426,7 @@ class ExerciseSession {
         summary: SessionSummary.fromJson(
           json['summary'] as Map<String, dynamic>?,
         ),
+        slowTrackingRepetitions: json['slow_tracking_repetitions'] as int? ?? 0,
       );
 
   final String id;
@@ -438,6 +446,9 @@ class ExerciseSession {
   /// Set while a trained model is to score this session: what to send
   /// with every repetition.
   final SeriesSpec? series;
+
+  /// Repetitions not judged because the camera was tracked too slowly.
+  final int slowTrackingRepetitions;
 
   /// What the session came to; set once it has ended.
   final SessionSummary? summary;

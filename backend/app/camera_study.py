@@ -390,5 +390,52 @@ def main() -> None:
                 )
 
 
+# --- Frame rate (SCRUM-345) ------------------------------------------------------
+
+FRAME_RATES = (30, 20, 15, 12, 10, 8, 6, 5, 4, 3)
+
+
+def _middle_of_three(values: np.ndarray) -> np.ndarray:
+    """What the app holds at each frame: the middle of the last three, as
+    the counter and every check do (rep_counter.dart, live_session.dart)."""
+    out = []
+    recent: list[float] = []
+    for value in values:
+        recent = [*recent[-2:], float(value)]
+        out.append(value if len(recent) < 3 else sorted(recent)[1])
+    return np.array(out)
+
+
+def frame_rate_study(fps: float, draws: int = 2000, seed: int = 345) -> tuple[float, float]:
+    """95th percentile, in degrees, of how much a repetition's highest joint
+    angle and a short deviation (a check peaking at 15 degrees for about
+    0.3 s) are under-read at this frame rate. Repetitions last 1.5 to 3 s,
+    the joint goes from 20 to 100 degrees and back, and the first frame falls
+    anywhere in the first frame interval."""
+    rng = np.random.default_rng(seed)
+    angle_errors, check_errors = [], []
+    for _ in range(draws):
+        length = rng.uniform(1.5, 3.0)
+        t = np.arange(rng.uniform(0, 1 / fps), length, 1 / fps)
+        if len(t) < 3:
+            angle_errors.append(80.0)
+            check_errors.append(15.0)
+            continue
+        angle = 20 + 80 * np.sin(np.pi * t / length) ** 2
+        check = 15 * np.exp(-0.5 * ((t - length / 2) / 0.15) ** 2)
+        angle_errors.append(100 - _middle_of_three(angle).max())
+        check_errors.append(15 - _middle_of_three(check).max())
+    return float(np.percentile(angle_errors, 95)), float(np.percentile(check_errors, 95))
+
+
+def print_frame_rates() -> None:
+    print()
+    print("Frame rate: how much a peak is under-read (95th percentile, degrees)")
+    for fps in FRAME_RATES:
+        angle, check = frame_rate_study(fps)
+        print(f"  {fps:>3} frames a second  highest angle {angle:5.1f}  short deviation {check:5.1f}")
+
+
 if __name__ == "__main__":
     main()
+    print_frame_rates()

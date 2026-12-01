@@ -85,6 +85,16 @@ MIN_TRUNK_SIZE = 0.20
 # degrees. The middle of the hips must be this close to the middle of the
 # picture, as a fraction of its width.
 MAX_CENTRE_OFFSET = 0.15
+# Frames a second the camera must be tracked at for a repetition to be judged
+# (SCRUM-345). Each check and the counter take the middle of the last three
+# frames, so one bad frame cannot pause a session; at a low frame rate those
+# three frames span so long that peaks are smoothed away. Simulated over
+# 2,000 repetitions of 1.5 to 3 s: at 10 frames a second the highest angle
+# reached is under-read by 2.2 degrees (95th percentile) and a short
+# deviation by 2.9; at 6, by 5.9 and 6.7; at 4, by 13.2 and 11.0
+# (app/camera_study.py, frame_rate_study; docs/slow-tracking.md). Below this
+# the app stops counting and the API refuses to judge.
+MIN_FRAME_RATE = 10.0
 CENTRE_OFFSET_BY_EXERCISE = {"squats": 0.06}
 
 

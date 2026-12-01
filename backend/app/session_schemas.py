@@ -42,6 +42,8 @@ class PrecheckRequirements(BaseModel):
     # the middle of the hips may be from the middle of the picture.
     min_trunk_size: float = 0.0
     max_centre_offset: float = 1.0
+    # Below this many frames a second, repetitions are not judged.
+    min_frame_rate: float = 0.0
 
 
 class PrecheckEvidence(BaseModel):
@@ -149,6 +151,9 @@ class RepetitionIn(BaseModel):
     # not be measured. Read by the session's scorer; only the first
     # repetitions of a session keep them, resampled (app.personal).
     frames: list[list[float | None]] | None = Field(default=None, min_length=2, max_length=MAX_SERIES_FRAMES)
+    # Frames a second the camera was tracked at during this repetition. Below
+    # the minimum the repetition is not judged (SCRUM-345).
+    frame_rate: float | None = Field(default=None, ge=0, le=1000)
 
     @field_validator("frames")
     @classmethod
@@ -250,6 +255,8 @@ class SessionBrief(BaseModel):
     pain_before: int | None = None
     pain_after: int | None = None
     has_notes: bool = False
+    # Repetitions not judged because the camera was tracked too slowly.
+    slow_tracking_repetitions: int = 0
 
 
 class PainIn(BaseModel):
@@ -342,6 +349,8 @@ class SessionOut(BaseModel):
     series: SeriesSpec | None = None
     # Set once the session has ended.
     summary: SessionSummary | None = None
+    # Repetitions not judged because the camera was tracked too slowly.
+    slow_tracking_repetitions: int = 0
 
 
 class ReferenceIn(BaseModel):

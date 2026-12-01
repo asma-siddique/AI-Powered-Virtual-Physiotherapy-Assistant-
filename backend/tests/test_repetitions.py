@@ -520,3 +520,78 @@ def test_changing_the_thresholds_afterwards_does_not_change_this_session(arm, db
 
     assert (body["tier"], body["session_status"]) == ("amber", "active")
     assert arm.session()["checks"][0]["red"] == 20
+
+
+# --- Tracking too slow to trust (SCRUM-345) -------------------------------------
+
+
+def tracked(arm: Arm, number: int, frame_rate: float | None, **measures):
+    body = {
+        "client_key": str(uuid.uuid4()),
+        "set_number": 1,
+        "rep_number": number,
+        "started_ms": number * 3000,
+        "ended_ms": number * 3000 + 2400,
+        "measures": {"trunk_lean": 1.0, "elbow_bend": 2.0, **measures},
+    }
+    if frame_rate is not None:
+        body["frame_rate"] = frame_rate
+    return arm.client.post(f"{SESSIONS}/{arm.session_id}/repetitions", json=body, headers=arm.headers)
+
+
+def test_a_repetition_tracked_too_slowly_is_not_judged_and_the_session_says_so(arm, db):
+    # Even a RED-level reading: from 4 frames a second it cannot be trusted
+    # either way, so it neither scores nor pauses.
+    response = tracked(arm, 1, 4.0, trunk_lean=30.0)
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "tracking_too_slow"
+    assert (detail["frame_rate"], detail["min_frame_rate"]) == (4.0, pose.MIN_FRAME_RATE)
+    assert "faster device" in detail["message"]
+    assert stored(db) == []
+    session = arm.session()
+    assert (session["status"], session["slow_tracking_repetitions"]) == ("active", 1)
+
+    # Tracked fast enough again, the same repetition number is judged as usual.
+    again = tracked(arm, 1, 24.0)
+    assert again.status_code == 201, again.text
+    assert arm.session()["slow_tracking_repetitions"] == 1
+
+
+@pytest.mark.parametrize("frame_rate", [pose.MIN_FRAME_RATE, 30.0, None])
+def test_a_repetition_tracked_fast_enough_or_by_an_older_app_is_judged(arm, db, frame_rate):
+    response = tracked(arm, 1, frame_rate)
+
+    assert response.status_code == 201, response.text
+    assert len(stored(db)) == 1
+    assert arm.session()["slow_tracking_repetitions"] == 0
+
+
+def test_the_mark_stays_with_the_session_in_its_history(arm, db):
+    assert tracked(arm, 1, 3.0).status_code == 422
+    assert tracked(arm, 1, 25.0).status_code == 201
+    assert arm.client.post(f"{SESSIONS}/{arm.session_id}/end", headers=arm.headers).status_code == 200
+
+    (brief,) = arm.client.get(SESSIONS, headers=arm.headers).json()
+    assert brief["slow_tracking_repetitions"] == 1
+    # The score covers only what was judged: the one repetition tracked well.
+    assert (brief["totals"]["repetitions"], brief["form_score"]) == (1, 100)
+
+
+def test_the_app_is_told_the_minimum_frame_rate(arm):
+    item = arm.plan["items"][0]["id"]
+    required = arm.client.get(f"/api/v1/patient/plan/items/{item}/precheck", headers=arm.headers).json()
+    assert required["min_frame_rate"] == pose.MIN_FRAME_RATE
+
+
+def test_the_minimum_frame_rate_keeps_peaks_within_a_few_degrees():
+    """The study behind MIN_FRAME_RATE (docs/slow-tracking.md): at the
+    minimum, a peak is under-read by under 3 degrees; at 4 frames a second,
+    by over 10."""
+    from app import camera_study
+
+    at_minimum = camera_study.frame_rate_study(pose.MIN_FRAME_RATE)
+    too_slow = camera_study.frame_rate_study(4)
+    assert max(at_minimum) < 3.0
+    assert max(too_slow) > 10.0

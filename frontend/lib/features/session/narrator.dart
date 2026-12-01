@@ -122,6 +122,14 @@ class SessionNarrator {
     _say(parts.join(' '), urgency: Urgency.repetition, tone: tone);
   }
 
+  /// Tracking has become too slow to count repetitions, or good again.
+  void trackingSlow(String message) {
+    _guidance = null;
+    _say(message, urgency: Urgency.repetition);
+  }
+
+  void trackingBack() => _say('Tracking is back. Repetitions count again.');
+
   /// The patient has confirmed the safety message and the session carries on.
   void resumed() {
     _lastTier = null;
