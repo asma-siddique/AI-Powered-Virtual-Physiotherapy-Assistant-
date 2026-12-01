@@ -93,6 +93,69 @@ class InviteCode(Base):
     redeemed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
 
 
+class PhysiotherapistProfile(Base):
+    """A physiotherapist's professional registration, and whether an admin
+    has checked it. One row per physiotherapist account.
+
+    The app never checks a registration by itself: an admin looks the number
+    up on the council's own website and records the decision here, with who
+    made it, when, how, and why when it is rejected (migration 0019)."""
+
+    __tablename__ = "physiotherapist_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'verified', 'rejected')", name="ck_physiotherapist_profiles_status"
+        ),
+        CheckConstraint(
+            "review_method IN ('existing_account', 'seeded', 'manual')",
+            name="ck_physiotherapist_profiles_review_method",
+        ),
+        # A decision always says when and how it was made; a pending one has neither.
+        CheckConstraint(
+            "(status = 'pending') = (reviewed_at IS NULL AND review_method IS NULL)",
+            name="ck_physiotherapist_profiles_review_recorded",
+        ),
+        # Only accounts that existed before onboarding may have no registration.
+        CheckConstraint(
+            "(licence_number IS NOT NULL AND council IS NOT NULL) "
+            "OR COALESCE(review_method, '') IN ('existing_account', 'seeded')",
+            name="ck_physiotherapist_profiles_registration",
+        ),
+        CheckConstraint(
+            "review_note IS NULL OR char_length(review_note) BETWEEN 1 AND 500",
+            name="ck_physiotherapist_profiles_review_note_length",
+        ),
+        # One registration cannot be claimed by two accounts. A rejected claim
+        # does not count, so a false one cannot keep the real holder out.
+        Index(
+            "uq_physiotherapist_profiles_registration",
+            "council",
+            "licence_number",
+            unique=True,
+            postgresql_where=text("licence_number IS NOT NULL AND status <> 'rejected'"),
+        ),
+        # The admin's queue: oldest applications first.
+        Index("ix_physiotherapist_profiles_status", "status", "submitted_at"),
+    )
+
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    # The registration number as given by the physiotherapist, and the council
+    # that issued it by its short name in app/schemas.py COUNCILS ("AHPC").
+    licence_number: Mapped[str | None] = mapped_column(String(40))
+    council: Mapped[str | None] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # How the decision was made: "manual" when an admin checked the council's
+    # website, "existing_account" for accounts made before onboarding existed,
+    # "seeded" for the demo physiotherapist that app/seed.py creates.
+    # A new way to verify gets a new value here, not a new table.
+    review_method: Mapped[str | None] = mapped_column(String(20))
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Why it was rejected, shown to the physiotherapist.
+    review_note: Mapped[str | None] = mapped_column(Text)
+
+
 class ConsentRecord(Base):
     """A patient's explicit acknowledgment of one version of the advisory.
     Rows are only ever added: a new version of the wording gets a new row."""

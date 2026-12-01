@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, auth_service, clock, errors, notifications
+from app import audit, auth_service, clock, errors, notifications, profile_service
 from app.admin_schemas import AdminUserOut, UserCreate, UserUpdate
 from app.identifiers import normalize_identifier
 from app.models import Account, AuthSession, PatientAssignment, Role
@@ -64,11 +64,16 @@ def _has_patients(count: int, what: str) -> errors.ApiError:
 
 def _active_physiotherapist(db: Session, physiotherapist_id: uuid.UUID) -> Account:
     physio = db.get(Account, physiotherapist_id)
-    if physio is None or physio.role != Role.physiotherapist or not physio.is_active:
+    if (
+        physio is None
+        or physio.role != Role.physiotherapist
+        or not physio.is_active
+        or not profile_service.is_verified(db, physio.id)
+    ):
         raise errors.ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "physiotherapist_invalid",
-            "Choose a physiotherapist whose account is active.",
+            "Choose a physiotherapist whose account is active and whose registration is approved.",
         )
     return physio
 
@@ -176,6 +181,9 @@ def create(db: Session, actor: Account, body: UserCreate, ip: str | None) -> tup
         db.rollback()
         raise _identifier_taken() from exc
     detail: dict[str, Any] = {"role": body.role.value}
+    if body.role == Role.physiotherapist and body.licence_number is not None:
+        # The admin checked it on the council's website before creating them.
+        profile_service.add_checked_by(db, actor, account, body.licence_number, body.council)
     if physio is not None:
         db.add(PatientAssignment(patient_id=account.id, physiotherapist_id=physio.id, assigned_at=now))
         detail["physiotherapist_id"] = str(physio.id)
@@ -291,6 +299,15 @@ def change_role(db: Session, actor: Account, user: Account, role: Role, ip: str 
             "role_change_not_allowed",
             "A patient account cannot become a staff account, or a staff account a patient. "
             "Create a separate account instead.",
+        )
+    if role == Role.physiotherapist and not profile_service.is_verified(db, user.id):
+        # Every physiotherapist has their registration on file and checked:
+        # by applying, by an admin creating the account, or from an earlier
+        # time as a physiotherapist.
+        raise errors.conflict(
+            "physiotherapist_must_apply",
+            "An account becomes a physiotherapist only with a checked registration. "
+            "Ask the person to apply as a physiotherapist, or create a physiotherapist account for them.",
         )
     if previous == Role.physiotherapist:
         count = active_patient_count(db, user.id)

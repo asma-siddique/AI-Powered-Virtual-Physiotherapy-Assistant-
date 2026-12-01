@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'features/account/security_page.dart';
 import 'features/account/set_password_screen.dart';
 import 'features/admin/admin_pages.dart';
+import 'features/admin/applications_page.dart';
 import 'features/admin/exercise_form_page.dart';
 import 'features/admin/exercise_library_page.dart';
 import 'features/admin/scoring_models_page.dart';
@@ -12,6 +13,8 @@ import 'features/admin/users_page.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/auth_models.dart';
 import 'features/auth/ui/choose_role_screen.dart';
+import 'features/auth/ui/apply_screen.dart';
+import 'features/auth/ui/awaiting_approval_screen.dart';
 import 'features/auth/ui/register_screen.dart';
 import 'features/auth/ui/sign_in_screen.dart';
 import 'features/auth/ui/welcome_screen.dart';
@@ -37,9 +40,13 @@ const advisoryPath = '/patient/advisory';
 /// Where someone holding a temporary password chooses their own.
 const setPasswordPath = '/set-password';
 
+/// Where a physiotherapist waits while an admin checks their registration.
+const awaitingApprovalPath = '/awaiting-approval';
+
 bool _isPublic(String location) =>
     location == '/' ||
     location == '/register' ||
+    location == '/apply' ||
     location == '/sign-in' ||
     location.startsWith('/sign-in/');
 
@@ -70,6 +77,11 @@ String? redirectFor(AuthState auth, String location) {
     return location == advisoryPath ? null : advisoryPath;
   }
   if (location == advisoryPath) return home;
+  if (auth.user.awaitingApproval) {
+    // Nothing else opens until an admin has approved the registration.
+    return location == awaitingApprovalPath ? null : awaitingApprovalPath;
+  }
+  if (location == awaitingApprovalPath) return home;
   final insideOwnArea = location == home || location.startsWith('$home/');
   return insideOwnArea ? null : home;
 }
@@ -124,10 +136,15 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/register',
         builder: (context, state) => const RegisterScreen(),
       ),
+      GoRoute(path: '/apply', builder: (context, state) => const ApplyScreen()),
       // Outside the shells on purpose: no sidebar, nowhere else to go.
       GoRoute(
         path: setPasswordPath,
         builder: (context, state) => const SetPasswordScreen(),
+      ),
+      GoRoute(
+        path: awaitingApprovalPath,
+        builder: (context, state) => const AwaitingApprovalScreen(),
       ),
       GoRoute(
         path: advisoryPath,
@@ -186,6 +203,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       area(UserRole.admin, [
         page('/admin', const AdminOverviewPage()),
         page('/admin/users', const AdminUsersPage()),
+        page('/admin/applications', const PhysioApplicationsPage()),
         page('/admin/exercises', const ExerciseLibraryPage()),
         // "new" is listed before ":id" so it is not read as an exercise id.
         page('/admin/exercises/new', const ExerciseFormPage()),

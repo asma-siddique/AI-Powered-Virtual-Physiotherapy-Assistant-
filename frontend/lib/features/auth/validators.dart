@@ -31,3 +31,15 @@ String? validateNewPassword(String? value) {
 
 String? validateRequired(String? value, String message) =>
     (value ?? '').trim().isEmpty ? message : null;
+
+// The same rule as the API's (app/schemas.py PhysiotherapistApplication):
+// letters, digits, spaces, "/" and "-", up to 40 characters.
+final _registrationNumber = RegExp(r'^[A-Z0-9][A-Z0-9 /-]{1,39}$');
+
+String? validateRegistrationNumber(String? value) {
+  final text = (value ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (text.isEmpty) return 'Enter your registration number.';
+  return _registrationNumber.hasMatch(text.toUpperCase())
+      ? null
+      : 'Enter the registration number as it is on your certificate.';
+}

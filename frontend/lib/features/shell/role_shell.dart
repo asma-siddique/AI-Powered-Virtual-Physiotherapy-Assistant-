@@ -44,6 +44,11 @@ const navigationByRole = <UserRole, List<NavItem>>{
     NavItem('Overview', Icons.dashboard_outlined, '/admin'),
     NavItem('Users & Roles', Icons.manage_accounts_outlined, '/admin/users'),
     NavItem(
+      'Applications',
+      Icons.verified_user_outlined,
+      '/admin/applications',
+    ),
+    NavItem(
       'Exercise Library',
       Icons.fitness_center_outlined,
       '/admin/exercises',
