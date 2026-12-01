@@ -114,6 +114,7 @@ class SessionBrief {
     this.painBefore,
     this.painAfter,
     this.hasNotes = false,
+    this.slowTrackingRepetitions = 0,
   });
 
   factory SessionBrief.fromJson(Map<String, dynamic> json) => SessionBrief(
@@ -136,6 +137,7 @@ class SessionBrief {
     painBefore: json['pain_before'] as int?,
     painAfter: json['pain_after'] as int?,
     hasNotes: json['has_notes'] as bool? ?? false,
+    slowTrackingRepetitions: json['slow_tracking_repetitions'] as int? ?? 0,
   );
 
   final String id;
@@ -164,6 +166,10 @@ class SessionBrief {
   final int? painBefore;
   final int? painAfter;
   final bool hasNotes;
+
+  /// Repetitions not judged because the camera was tracked too slowly, so
+  /// the score covers only the rest.
+  final int slowTrackingRepetitions;
 
   bool get isUnderWay => status == 'active' || status == 'paused';
 

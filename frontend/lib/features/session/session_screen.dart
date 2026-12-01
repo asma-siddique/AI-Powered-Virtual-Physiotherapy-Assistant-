@@ -18,6 +18,7 @@ import '../patient/patient_repository.dart';
 import '../shell/page_widgets.dart';
 import 'live_session.dart';
 import 'narrator.dart';
+import 'tracking_rate.dart';
 import 'pain.dart';
 import 'pose/pose_models.dart';
 import 'pose/pose_source.dart';
@@ -83,6 +84,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   Duration _elapsed = Duration.zero;
 
   LiveSessionEngine? _engine;
+
+  /// How fast the camera is being tracked during the session; below the
+  /// server's minimum nothing is counted (SCRUM-345).
+  TrackingRate? _rate;
+
+  /// Shown while repetitions are not being counted or were not scored
+  /// because tracking was too slow.
+  String? _slowNotice;
 
   /// The camera's clock at the first frame of the session.
   double? _sessionStartMs;
@@ -285,6 +294,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           aspectRatio: _source.aspectRatio,
           series: session.series,
         );
+        _rate = TrackingRate(minRate: requirements.minFrameRate);
+        _slowNotice = null;
       });
       _narrator.started(requirements);
       unawaited(_savePainBefore());
@@ -320,6 +331,20 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       return;
     }
     final start = _sessionStartMs ??= frame.timeMs;
+    final rate = _rate;
+    if (rate != null && rate.add(frame.timeMs)) {
+      if (rate.slow) {
+        // A movement half-seen at this rate is not counted; counting starts
+        // again from the resting position once tracking is good.
+        engine.interrupt();
+        setState(() => _slowNotice = trackingSlowMessage);
+        _narrator.trackingSlow(trackingSlowMessage);
+      } else {
+        setState(() => _slowNotice = null);
+        _narrator.trackingBack();
+      }
+    }
+    if (rate != null && rate.slow) return;
     final draft = engine.add(frame, frame.timeMs - start);
     if (draft == null) return;
     _unsent.add(draft);
@@ -380,6 +405,12 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           _retry = Timer(const Duration(seconds: 2), _send);
         } else if (error.code == 'session_paused') {
           await _matchServer();
+        } else if (error.code == 'tracking_too_slow') {
+          // Not stored, so not counted: the count goes back to what the
+          // server holds, and the patient is told why.
+          await _matchServer();
+          if (mounted) setState(() => _slowNotice = error.message);
+          _narrator.trackingSlow(error.message);
         } else {
           _unsent.clear();
           setState(() {
@@ -1260,6 +1291,15 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               ? 'Tracking your movement.'
               : reading?.guidance ?? 'Step back into view.',
         ),
+        if (_slowNotice != null) ...[
+          const SizedBox(height: 12),
+          InlineBanner(
+            key: const Key('tracking-slow'),
+            tone: BannerTone.warning,
+            icon: Icons.speed_rounded,
+            message: _slowNotice!,
+          ),
+        ],
         if (_saveProblem != null) ...[
           const SizedBox(height: 12),
           InlineBanner(
@@ -1821,6 +1861,19 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                           ),
                         ),
                       ],
+                    ],
+                    if (ended.slowTrackingRepetitions > 0) ...[
+                      const SizedBox(height: 14),
+                      InlineBanner(
+                        key: const Key('summary-slow-tracking'),
+                        tone: BannerTone.warning,
+                        icon: Icons.speed_rounded,
+                        message:
+                            '${ended.slowTrackingRepetitions} '
+                            '${ended.slowTrackingRepetitions == 1 ? 'repetition was' : 'repetitions were'} '
+                            'not scored because your device could not follow you '
+                            'closely enough. The score covers the rest.',
+                      ),
                     ],
                     const SizedBox(height: 14),
                     PainAfterCard(sessionId: ended.id),

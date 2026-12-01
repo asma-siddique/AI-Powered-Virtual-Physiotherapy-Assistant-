@@ -54,6 +54,9 @@ class LiveSessionEngine {
   /// The last three values seen for each check, so one wild camera frame
   /// cannot become the "worst" of a repetition and pause a session by itself.
   final _recent = <String, List<double>>{};
+
+  /// Frames seen during the repetition in progress, for its frame rate.
+  int _repFrames = 0;
   int _set = 1;
   int _repsInSet = 0;
   int _counted = 0;
@@ -81,6 +84,7 @@ class LiveSessionEngine {
     _worst.clear();
     _lowestDepth = null;
     _frames.clear();
+    _repFrames = 0;
   }
 
   /// Keeps what the session's classifier reads from one frame.
@@ -122,6 +126,14 @@ class LiveSessionEngine {
     if (key != 'depth') return _worst[key];
     final lowest = _lowestDepth;
     return lowest == null ? null : depthShortfall(exerciseSlug, lowest);
+  }
+
+  /// Frames a second during a repetition from [startedMs] to [endedMs]: the
+  /// gaps between the frames seen, over its length. Null when too short to say.
+  double? _frameRate(double startedMs, double endedMs) {
+    final length = endedMs - startedMs;
+    if (length <= 0 || _repFrames < 2) return null;
+    return (_repFrames - 1) * 1000 / length;
   }
 
   /// Forgets a movement in progress, for example when the session is paused.
@@ -186,7 +198,10 @@ class LiveSessionEngine {
     final wasInRep = counter.inRep;
     final rep = counter.add(sessionMs, angle);
     final measuring = counter.inRep || rep != null;
-    if (measuring) _keepFrame(frame);
+    if (measuring) {
+      _keepFrame(frame);
+      _repFrames += 1;
+    }
 
     for (final key in checkKeys) {
       final value = features.checks[key];
@@ -217,6 +232,7 @@ class LiveSessionEngine {
       // rather than left out or guessed.
       measures: {for (final key in checkKeys) key: _measureOf(key)},
       frames: _framesToSend(),
+      frameRate: _frameRate(rep.startedMs, rep.endedMs),
     );
     _clearRep();
     _repsInSet += 1;

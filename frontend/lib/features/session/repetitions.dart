@@ -187,6 +187,7 @@ class RepetitionDraft {
     required this.endedMs,
     Map<String, double?> measures = const {},
     this.frames,
+    this.frameRate,
     String? clientKey,
   }) : measures = Map.unmodifiable(measures),
        clientKey = clientKey ?? newClientKey() {
@@ -226,6 +227,10 @@ class RepetitionDraft {
   /// not be measured. The session's classifier reads it; it is not stored.
   final List<List<double?>>? frames;
 
+  /// Frames a second the camera was tracked at during the repetition. The
+  /// server does not judge one tracked too slowly (SCRUM-345).
+  final double? frameRate;
+
   Map<String, dynamic> toJson() => {
     'client_key': clientKey,
     'set_number': setNumber,
@@ -246,6 +251,8 @@ class RepetitionDraft {
               value == null ? null : double.parse(value.toStringAsFixed(2)),
           ],
       ],
+    if (frameRate != null)
+      'frame_rate': double.parse(frameRate!.toStringAsFixed(1)),
   };
 }
 
