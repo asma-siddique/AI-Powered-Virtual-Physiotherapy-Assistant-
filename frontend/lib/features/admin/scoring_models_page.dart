@@ -251,6 +251,14 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
                     ? null
                     : () => _rollback(registry, registry.rollbackTarget!),
               ),
+              if (registry.current.latest case final evaluation?
+                  when evaluation.byExercise.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                ExerciseReport(
+                  evaluation: evaluation,
+                  target: registry.current.targetAgreement ?? 0.85,
+                ),
+              ],
               const SizedBox(height: 24),
               AppCard(
                 child: Column(
@@ -314,6 +322,121 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// How the production model did on each exercise of its latest held-out
+/// evaluation, worst first, against the project's agreement target
+/// (SCRUM-272). Shows where the model can be trusted and where it cannot.
+class ExerciseReport extends StatelessWidget {
+  const ExerciseReport({
+    super.key,
+    required this.evaluation,
+    required this.target,
+  });
+
+  final ModelEvaluation evaluation;
+  final double target;
+
+  static String _percent(double value) =>
+      '${(value * 100).toStringAsFixed(1)}%';
+
+  /// "arm-abduction" as "Arm abduction".
+  static String _name(String slug) {
+    final words = slug.replaceAll('-', ' ');
+    return words.isEmpty ? slug : words[0].toUpperCase() + words.substring(1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final below = evaluation.byExercise.where((e) => e.agreement < target);
+    final verdict = below.isEmpty
+        ? 'Every exercise meets it.'
+        : '${below.length} of ${evaluation.byExercise.length} exercises are '
+              'below it.';
+    return AppCard(
+      key: const Key('exercise-report'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Accuracy by exercise', style: text.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            'Agreement with the expert labels on ${evaluation.repetitions} '
+            'held-out repetitions. Target: ${_percent(target)}. $verdict',
+            key: const Key('exercise-report-verdict'),
+            style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              headingRowHeight: 36,
+              dataRowMinHeight: 36,
+              dataRowMaxHeight: 44,
+              columns: const [
+                DataColumn(label: Text('Exercise')),
+                DataColumn(label: Text('Repetitions'), numeric: true),
+                DataColumn(label: Text('Agreement'), numeric: true),
+                DataColumn(label: Text('Balanced'), numeric: true),
+                DataColumn(
+                  label: Tooltip(
+                    message: 'Correct repetitions the model called incorrect',
+                    child: Text('False alarms'),
+                  ),
+                  numeric: true,
+                ),
+                DataColumn(
+                  label: Tooltip(
+                    message: 'Incorrect repetitions the model called correct',
+                    child: Text('Missed'),
+                  ),
+                  numeric: true,
+                ),
+              ],
+              rows: [
+                for (final e in evaluation.byExercise)
+                  DataRow(
+                    key: ValueKey('exercise-row-${e.exercise}'),
+                    cells: [
+                      DataCell(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              e.agreement >= target
+                                  ? Icons.check_circle_outline
+                                  : Icons.warning_amber_rounded,
+                              size: 16,
+                              color: e.agreement >= target
+                                  ? AppColors.success
+                                  : AppColors.warning,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(_name(e.exercise)),
+                          ],
+                        ),
+                      ),
+                      DataCell(Text('${e.repetitions}')),
+                      DataCell(Text(_percent(e.agreement))),
+                      DataCell(
+                        Text(
+                          e.balancedAccuracy == null
+                              ? '—'
+                              : _percent(e.balancedAccuracy!),
+                        ),
+                      ),
+                      DataCell(Text('${e.falseAlarms ?? '—'}')),
+                      DataCell(Text('${e.missed ?? '—'}')),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -16,6 +16,7 @@ from app.db import get_engine
 from app.migrate import upgrade_to_head
 from app.routers import (
     admin,
+    admin_applications,
     admin_exercises,
     admin_models,
     admin_users,
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
     api.include_router(physio.router)
     api.include_router(admin.router)
     api.include_router(admin_users.router)
+    api.include_router(admin_applications.router)
     api.include_router(admin_exercises.router)
     api.include_router(admin_models.router)
     api.include_router(physio_plans.router)

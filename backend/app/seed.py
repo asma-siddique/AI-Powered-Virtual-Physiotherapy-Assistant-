@@ -25,7 +25,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, auth_service, clock, plan_service, rls
+from app import audit, auth_service, clock, plan_service, profile_service, rls
 from app.config import get_settings
 from app.db import get_engine
 from app.exercise_schemas import PlanCreate, PlanItemIn
@@ -52,6 +52,8 @@ def _ensure(db: Session, name: str, email: str | None, password: str | None, rol
     )
     db.add(account)
     db.flush()
+    if role == Role.physiotherapist:
+        profile_service.add_seeded(db, account)
     audit.record(
         db,
         "account.seeded",

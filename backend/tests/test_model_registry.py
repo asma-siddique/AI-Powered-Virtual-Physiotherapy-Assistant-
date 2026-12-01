@@ -192,6 +192,68 @@ def test_a_registered_model_is_a_candidate_with_its_held_out_evaluation(admin, d
     assert entry.actor_id == admin.account.id
 
 
+# --- Per-exercise accuracy (SCRUM-272) -----------------------------------------
+
+BY_EXERCISE = {
+    "squats": {
+        "repetitions": 40,
+        "agreement": 0.625,
+        "balanced_accuracy": 0.6,
+        "confusion": {
+            "correct_called_correct": 15,
+            "correct_called_incorrect": 5,
+            "incorrect_called_correct": 10,
+            "incorrect_called_incorrect": 10,
+        },
+    },
+    "push-ups": {"repetitions": 36, "agreement": 0.75, "balanced_accuracy": 0.756},
+    # Malformed entries in an uploaded evaluation are left out, not guessed.
+    "broken": {"agreement": "high"},
+    "nonsense": 7,
+}
+
+
+def test_each_evaluation_reports_every_exercise_worst_first(admin):
+    sent = package()
+    version = sent["record"]["model_version"]
+    assert admin.register(sent).status_code == 201
+    body = {
+        "model_version": version,
+        "eval_set": "REHAB24-6:test:per-exercise-check",
+        "metrics": {"repetitions": 76, "agreement": 0.68, "by_exercise": BY_EXERCISE},
+    }
+    assert admin.evaluate(version, body).status_code == 201
+
+    evaluation = next(
+        e for e in model(admin.get(), version)["evaluations"] if e["eval_set"] == body["eval_set"]
+    )
+    assert evaluation["by_exercise"] == [
+        {
+            "exercise": "squats",
+            "repetitions": 40,
+            "agreement": 0.625,
+            "balanced_accuracy": 0.6,
+            "false_alarms": 5,
+            "missed": 10,
+        },
+        {
+            "exercise": "push-ups",
+            "repetitions": 36,
+            "agreement": 0.75,
+            "balanced_accuracy": 0.756,
+            "false_alarms": None,
+            "missed": None,
+        },
+    ]
+
+
+def test_an_evaluation_without_per_exercise_results_has_an_empty_list(admin):
+    sent = package()
+    assert admin.register(sent).status_code == 201
+    [evaluation] = model(admin.get(), sent["record"]["model_version"])["evaluations"]
+    assert evaluation["by_exercise"] == []
+
+
 def test_a_model_without_a_held_out_evaluation_is_refused(admin, db):
     sent = package()
     del sent["record"]["test"]

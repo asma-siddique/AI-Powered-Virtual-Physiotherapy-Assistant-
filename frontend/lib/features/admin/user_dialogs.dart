@@ -113,6 +113,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _identifier = TextEditingController();
+  final _licence = TextEditingController();
   UserRole _role = UserRole.physiotherapist;
   String? _physiotherapistId;
 
@@ -120,12 +121,14 @@ class _AddUserDialogState extends State<AddUserDialog> {
   void dispose() {
     _name.dispose();
     _identifier.dispose();
+    _licence.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final isPatient = _role == UserRole.patient;
+    final isPhysio = _role == UserRole.physiotherapist;
     final noPhysiotherapist = isPatient && widget.physiotherapists.isEmpty;
     return _ActionDialog<IssuedPassword>(
       title: 'Add user',
@@ -137,6 +140,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
         identifier: _identifier.text.trim(),
         role: _role,
         physiotherapistId: isPatient ? _physiotherapistId : null,
+        licenceNumber: isPhysio ? _licence.text.trim() : null,
       ),
       child: Form(
         key: _formKey,
@@ -182,6 +186,21 @@ class _AddUserDialogState extends State<AddUserDialog> {
                     : validateIdentifier(v),
               ),
             ),
+            if (isPhysio) ...[
+              const SizedBox(height: 16),
+              LabeledField(
+                label: 'Registration number',
+                helper:
+                    'Look it up on the Allied Health Professionals Council '
+                    '(AHPC) website first: it is saved as checked by you.',
+                child: TextFormField(
+                  key: const Key('new-user-licence'),
+                  controller: _licence,
+                  textCapitalization: TextCapitalization.characters,
+                  validator: validateRegistrationNumber,
+                ),
+              ),
+            ],
             if (isPatient) ...[
               const SizedBox(height: 16),
               if (noPhysiotherapist)

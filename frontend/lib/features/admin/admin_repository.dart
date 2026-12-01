@@ -46,6 +46,12 @@ class AuditEntry {
   String get description => switch (action) {
     'account.registered' =>
       'A patient registered and was linked to a physiotherapist',
+    'account.applied' =>
+      'A physiotherapist applied to join, waiting for an admin to check',
+    'physiotherapist.verified' =>
+      "An admin approved a physiotherapist's registration after checking it",
+    'physiotherapist.rejected' =>
+      "An admin rejected a physiotherapist's application",
     'account.seeded' => 'Demo $_role account created',
     'account.created' => 'An admin created a $_role account',
     'account.updated' => "An admin corrected an account's details",

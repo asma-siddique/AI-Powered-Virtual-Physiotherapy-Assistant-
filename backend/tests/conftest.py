@@ -44,6 +44,7 @@ from app.models import (  # noqa: E402
     ExerciseTemplate,
     InviteCode,
     PatientAssignment,
+    PhysiotherapistProfile,
     Role,
 )
 from app.security import hash_password  # noqa: E402
@@ -149,7 +150,12 @@ class Factory:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def account(self, role: Role, email: str | None = None, *, active: bool = True, **extra) -> Account:
+    def account(
+        self, role: Role, email: str | None = None, *, active: bool = True, verified: bool = True, **extra
+    ) -> Account:
+        """[verified]: a physiotherapist comes with a checked registration, as
+        every working one has; False leaves them without a profile, for the
+        onboarding tests to give them one."""
         account = Account(
             id=uuid.uuid4(),
             full_name=extra.pop("full_name", f"Test {role.value.title()}"),
@@ -161,6 +167,17 @@ class Factory:
             **extra,
         )
         self.db.add(account)
+        if role == Role.physiotherapist and verified:
+            self.db.flush()
+            self.db.add(
+                PhysiotherapistProfile(
+                    account_id=account.id,
+                    submitted_at=account.created_at,
+                    status="verified",
+                    review_method="existing_account",
+                    reviewed_at=account.created_at,
+                )
+            )
         self.db.commit()
         return account
 
