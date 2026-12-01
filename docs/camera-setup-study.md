@@ -102,7 +102,7 @@ that the setups this study found unreliable do not pass) and
 - **Squats from the front: decided 1 Dec 2026.** Even centred and close, a
   squat turned by 10° to 20° reads as false knee valgus, and the camera check
   cannot see that turn. The team chose to make squat knee valgus **advisory
-  only** (migration 0019): it still gives INFO and AMBER warnings ("keep your
+  only** (migration 0020): it still gives INFO and AMBER warnings ("keep your
   knees in line with your toes"), but it no longer has a RED level, so it
   never pauses a session. Since squat trunk lean and depth had no RED level
   either, **squats now have no automatic safety pause**, like arm abduction

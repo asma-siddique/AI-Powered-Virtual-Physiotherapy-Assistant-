@@ -42,7 +42,7 @@ def test_migrations_add_the_five_supported_exercises():
 
 
 def test_squat_knee_valgus_warns_but_never_pauses(client, make, db):
-    """Migration 0019: from the front, a squat turned a little reads as knee
+    """Migration 0020: from the front, a squat turned a little reads as knee
     valgus that is not there (docs/camera-setup-study.md), so the check keeps
     its warnings but has no RED level."""
     squats = next(t for t in SEEDED_TEMPLATES if t["slug"] == "squats")
