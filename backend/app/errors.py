@@ -97,6 +97,17 @@ def unauthenticated(code: str = "not_authenticated") -> ApiError:
     )
 
 
+def too_many_applications(retry_after_seconds: int) -> ApiError:
+    minutes = max(1, -(-retry_after_seconds // 60))
+    return ApiError(
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        "too_many_applications",
+        f"Too many applications have been sent from here recently. Try again in {minutes} "
+        f"minute{'s' if minutes != 1 else ''}.",
+        retry_after_seconds=retry_after_seconds,
+    )
+
+
 def forbidden() -> ApiError:
     return ApiError(status.HTTP_403_FORBIDDEN, "forbidden", "Your account cannot access this.")
 

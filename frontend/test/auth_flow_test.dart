@@ -1668,6 +1668,27 @@ void main() {
       expect(find.text('Apply to join as a physiotherapist'), findsOneWidget);
     });
 
+    testWidgets('too many applications from here says how long to wait', (
+      tester,
+    ) async {
+      final auth = await pumpApp(tester);
+      auth.failure = const ApiException(
+        code: 'too_many_applications',
+        message:
+            'Too many applications have been sent from here recently. Try '
+            'again in 42 minutes.',
+        statusCode: 429,
+      );
+      await openApplication(tester);
+
+      await fillIn(tester, licence: 'AHPC-12345');
+
+      expect(find.byKey(const Key('apply-error')), findsOneWidget);
+      expect(find.textContaining('Try again in 42 minutes'), findsOneWidget);
+      // Still on the form, nothing lost, so they can send it later.
+      expect(find.text('Apply to join as a physiotherapist'), findsOneWidget);
+    });
+
     testWidgets('waits on its own page until an admin approves', (
       tester,
     ) async {

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Request, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app import audit, auth_service, clock, devices, errors, notifications, profile_service, rls
+from app import audit, auth_service, clock, devices, errors, notifications, profile_service, rls, throttle
 from app.deps import CurrentAuth, DbSession, ReadyAuth, client_ip, session_problem
 from app.identifiers import normalize_identifier
 from app.models import Account, AuthSession, InviteCode, PatientAssignment, Role
@@ -121,6 +121,8 @@ def apply(body: PhysiotherapistApplication, request: Request, db: DbSession) -> 
     kind, value = _identifier(body.identifier)
     now = clock.utcnow()
     ip = client_ip(request)
+    # Before anything is made or anyone is notified (app.throttle).
+    throttle.check_application(db, ip)
 
     if auth_service.find_account(db, kind, value) is not None:
         raise errors.registration_failed()

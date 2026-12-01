@@ -120,3 +120,71 @@ def test_an_identifier_that_is_neither_email_nor_mobile_is_refused(client, db):
 
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "identifier_invalid"
+
+
+# --- Limits on applying (app.throttle) -------------------------------------------
+
+
+def apply_as(client, n: int):
+    return client.post(
+        URL, json=payload(identifier=f"applicant{n}@example.test", licence_number=f"AHPC-9{n:04d}")
+    )
+
+
+@pytest.fixture
+def addresses(monkeypatch):
+    """Lets a test choose the address each application comes from."""
+    from app.routers import auth  # noqa: PLC0415
+
+    sender = {"ip": "203.0.113.7"}
+    monkeypatch.setattr(auth, "client_ip", lambda request: sender["ip"])
+    return sender
+
+
+def test_one_address_may_apply_only_a_few_times_an_hour(client, db, addresses, time):
+    for n in range(3):
+        assert apply_as(client, n).status_code == 201
+
+    refused = apply_as(client, 3)
+
+    assert refused.status_code == 429
+    detail = refused.json()["detail"]
+    assert detail["code"] == "too_many_applications"
+    assert 0 < detail["retry_after_seconds"] <= 3600
+    assert "Try again in" in detail["message"]
+    # Nothing was made, and no admin was told about it.
+    assert db.execute(select(func.count()).select_from(PhysiotherapistProfile)).scalar_one() == 3
+    assert db.execute(select(Account).where(Account.email == "applicant3@example.test")).first() is None
+
+    # Another address is not held up by it.
+    addresses["ip"] = "198.51.100.4"
+    assert apply_as(client, 4).status_code == 201
+
+    # An hour after the first, the first address may apply again.
+    time.advance(hours=1, seconds=1)
+    addresses["ip"] = "203.0.113.7"
+    assert apply_as(client, 5).status_code == 201
+
+
+def test_the_whole_site_has_a_limit_too(client, db, addresses, monkeypatch):
+    from app.config import get_settings  # noqa: PLC0415
+
+    monkeypatch.setattr(get_settings(), "apply_limit_per_hour", 2)
+    for n in range(2):
+        addresses["ip"] = f"192.0.2.{n + 1}"
+        assert apply_as(client, n).status_code == 201
+
+    addresses["ip"] = "192.0.2.99"
+    refused = apply_as(client, 2)
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (429, "too_many_applications")
+
+
+def test_admins_are_notified_only_of_applications_that_got_through(client, db, make, addresses):
+    from app.models import Notification  # noqa: PLC0415
+
+    make.account(Role.admin)
+    for n in range(5):
+        apply_as(client, n)
+
+    assert db.execute(select(func.count()).select_from(Notification)).scalar_one() == 3
