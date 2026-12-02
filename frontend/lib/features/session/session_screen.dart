@@ -1310,7 +1310,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               ? Icons.check_circle_outline_rounded
               : Icons.accessibility_new_rounded,
           message: inView
-              ? 'Tracking your movement.'
+              ? (_frame?.modeLevel ?? 0) > 0
+                    ? 'Tracking your movement, in reduced detail so this '
+                          'device keeps up.'
+                    : 'Tracking your movement.'
               : reading?.guidance ?? 'Step back into view.',
         ),
         if (_slowNotice != null) ...[

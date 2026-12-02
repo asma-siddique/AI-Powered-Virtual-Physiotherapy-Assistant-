@@ -26,6 +26,17 @@ const BRIGHTNESS_EVERY = 6;
 // often regardless, so a video clock that stops moving cannot stop tracking.
 const MAX_FRAME_GAP_MS = 100;
 
+// Reduced mode for slow devices (SCRUM-344), chosen by the app
+// (lib/features/session/pose/pose_modes.dart) from how long detection takes:
+// detect on a smaller copy of the picture (detectWidth, 0 for the picture as
+// it is), and handle at most one frame every minGapMs (0 for every picture).
+// Only the tracking changes; the patient's picture stays as sharp as before.
+let detectWidth = 0;
+let minGapMs = 0;
+let modeLevel = 0;
+const small = document.createElement('canvas');
+const smallContext = small.getContext('2d');
+
 let video = null;
 let stream = null;
 let landmarker = null;
@@ -189,10 +200,23 @@ function measureBrightness() {
   return total / (pixels.length / 4) / 255;
 }
 
+// What the tracker looks at: the video itself, or a smaller copy of it.
+function detectSource() {
+  if (!detectWidth || !video.videoWidth) return video;
+  const width = Math.min(detectWidth, video.videoWidth);
+  const height = Math.round((width * video.videoHeight) / video.videoWidth);
+  if (small.width !== width || small.height !== height) {
+    small.width = width;
+    small.height = height;
+  }
+  smallContext.drawImage(video, 0, 0, width, height);
+  return small;
+}
+
 function detect(now) {
   if (switching || !landmarker) return null;
   try {
-    const found = landmarker.detectForVideo(video, now).landmarks[0] || null;
+    const found = landmarker.detectForVideo(detectSource(), now).landmarks[0] || null;
     detectFailures = 0;
     return found;
   } catch (error) {
@@ -214,10 +238,17 @@ function sendFrame() {
       report('brightness could not be measured', error);
     }
   }
+  const detectStarted = performance.now();
   const found = detect(now);
-  const packed = new Float32Array(found ? 2 + LANDMARKS * 3 : 2);
+  const detectMs = performance.now() - detectStarted;
+  // brightness, time, [x, y, visibility] x 33 when someone was found, then
+  // how long detection took and the mode it ran in.
+  const size = (found ? 2 + LANDMARKS * 3 : 2) + 2;
+  const packed = new Float32Array(size);
   packed[0] = brightness;
   packed[1] = now;
+  packed[size - 2] = detectMs;
+  packed[size - 1] = modeLevel;
   if (found) {
     posesSeen += 1;
     for (let i = 0; i < LANDMARKS; i++) {
@@ -242,7 +273,8 @@ function tick() {
     const newPicture = video.currentTime !== lastVideoTime;
     if (
       video.readyState >= 2 &&
-      (newPicture || now - lastFrameAt >= MAX_FRAME_GAP_MS)
+      (newPicture || now - lastFrameAt >= MAX_FRAME_GAP_MS) &&
+      now - lastFrameAt >= minGapMs
     ) {
       lastVideoTime = video.currentTime;
       lastFrameAt = now;
@@ -311,8 +343,22 @@ async function start() {
   resumes = 0;
   lastFrameAt = 0;
   lastVideoTime = -1;
+  setMode(0, 0, 0);
   requestAnimationFrame(tick);
   return 'ok';
+}
+
+// Set by the app when tracking falls behind or can catch up again.
+function setMode(level, width, gapMs) {
+  if (level !== modeLevel) {
+    console.info(
+      `[PhysioAI pose] mode ${level}: ${width ? `${width} px wide` : 'full size'}` +
+        (gapMs ? `, at most ${Math.round(1000 / gapMs)} frames a second` : ''),
+    );
+  }
+  modeLevel = level;
+  detectWidth = width;
+  minGapMs = gapMs;
 }
 
 function stop() {
@@ -328,6 +374,7 @@ function stop() {
 window.physioPose = {
   start,
   stop,
+  setMode,
   aspect: () =>
     video && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3,
   element: () => ensureVideo(),
@@ -350,5 +397,7 @@ window.physioPose = {
     posesSeen,
     detectFailures,
     lastProblem,
+    // 0 full, 1 smaller frames, 2 smaller and fewer frames (SCRUM-344).
+    mode: { level: modeLevel, detectWidth, minGapMs },
   }),
 };
