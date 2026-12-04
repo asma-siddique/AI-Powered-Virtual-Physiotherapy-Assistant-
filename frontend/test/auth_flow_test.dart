@@ -1323,6 +1323,9 @@ class FakeVoiceCoach implements VoiceCoach {
   final lines = <({String text, Urgency urgency, CoachTone? tone})>[];
   int stops = 0;
 
+  /// How many repetition ticks were played.
+  int cues = 0;
+
   /// Just the words, in the order they were said.
   List<String> get said => [for (final line in lines) line.text];
 
@@ -1335,6 +1338,9 @@ class FakeVoiceCoach implements VoiceCoach {
     Urgency urgency = Urgency.background,
     CoachTone? tone,
   }) => lines.add((text: text, urgency: urgency, tone: tone));
+
+  @override
+  void cue() => cues += 1;
 
   @override
   void stop() => stops += 1;
@@ -1360,6 +1366,7 @@ Future<FakeAuthRepository> pumpApp(
   ScoringModelsRepository? models,
   TextFilePicker? picker,
   FakeVoiceCoach? voice,
+  VoiceMuteStore? muteStore,
   FakeChatRepository? chat,
   FakeFeedbackRepository? feedback,
   FakeInsightsRepository? insights,
@@ -1414,6 +1421,9 @@ Future<FakeAuthRepository> pumpApp(
         if (saver != null) fileSaverProvider.overrideWithValue(saver),
         voiceCoachProvider.overrideWithValue(
           spokenCoach = voice ?? FakeVoiceCoach(),
+        ),
+        voiceMuteStoreProvider.overrideWithValue(
+          muteStore ?? InMemoryVoiceMuteStore(),
         ),
         if (models != null)
           scoringModelsRepositoryProvider.overrideWithValue(models),

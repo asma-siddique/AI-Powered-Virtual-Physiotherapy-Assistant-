@@ -288,7 +288,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   void _toggleVoice() {
     final muted = !ref.read(voiceMutedProvider);
-    ref.read(voiceMutedProvider.notifier).state = muted;
+    ref.read(voiceMutedProvider.notifier).set(muted);
     if (muted) _narrator.silence();
   }
 
@@ -393,6 +393,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     if (draft == null) return;
     _countedAt[draft] = DateTime.now();
     _unsent.add(draft);
+    // A tick at once, before the server has judged it (SCRUM-207).
+    _narrator.counted();
     final rest = _tracker?.requirements.restSeconds ?? 0;
     if (rest > 0 && engine.repsInSet == 0 && !engine.prescriptionDone) {
       // That repetition finished a set and another one follows.

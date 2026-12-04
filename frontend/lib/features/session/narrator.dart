@@ -130,6 +130,13 @@ class SessionNarrator {
 
   void trackingBack() => _say('Tracking is back. Repetitions count again.');
 
+  /// A repetition has just been counted: a short tick, so the patient knows
+  /// without looking (SCRUM-207). Silent when the coach is switched off.
+  void counted() {
+    if (_muted()) return;
+    _coach.cue();
+  }
+
   /// The patient has paused the session themselves (SCRUM-204).
   void pausedByPatient() {
     _guidance = null;

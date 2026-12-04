@@ -17,5 +17,8 @@ class _SilentCoach implements VoiceCoach {
   }) {}
 
   @override
+  void cue() {}
+
+  @override
   void stop() {}
 }

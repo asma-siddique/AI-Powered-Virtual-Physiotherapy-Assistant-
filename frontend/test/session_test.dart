@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:physioai/core/api/api_exception.dart';
+import 'package:physioai/core/voice/voice_coach.dart';
 import 'package:physioai/features/auth/auth_models.dart';
 import 'package:physioai/features/exercises/exercise_models.dart';
 import 'package:physioai/features/session/pose/pose_models.dart';
@@ -128,6 +129,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
   FakeCamera? camera,
   FakePatientRepository? patient,
   bool withCamera = true,
+  VoiceMuteStore? muteStore,
 }) async {
   final fakeCamera = camera ?? FakeCamera();
   final repository =
@@ -146,6 +148,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
     ),
     patient: repository,
     camera: withCamera ? fakeCamera : null,
+    muteStore: muteStore,
   );
   await tester.tap(find.text('My Exercise Plan'));
   await tester.pumpAndSettle();

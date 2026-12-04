@@ -91,6 +91,8 @@ const TONES = {
   },
   // A rising chime: a set or the session is complete.
   done: { notes: [[523, 0, 0.16], [784, 0.17, 0.26]], loudness: 0.3, shape: 'sine' },
+  // One short tick: a repetition has been counted (SCRUM-207).
+  rep: { notes: [[1046, 0, 0.06]], loudness: 0.25, shape: 'triangle' },
 };
 
 // Plays a tone and returns how long it lasts, in milliseconds; 0 when the
@@ -156,6 +158,12 @@ window.physioVoice = {
     } else {
       start();
     }
+  },
+
+  // A short tick the moment a repetition is counted. It does not wait for,
+  // interrupt or delay anything being said.
+  cue() {
+    playTone('rep');
   },
 
   // Stops talking at once and forgets anything waiting.

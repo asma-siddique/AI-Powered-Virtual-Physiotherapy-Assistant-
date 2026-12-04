@@ -9,6 +9,7 @@ external _VoiceBridge? get _bridge;
 extension type _VoiceBridge._(JSObject _) implements JSObject {
   external JSBoolean supported();
   external void say(JSString text, JSNumber priority, JSString? tone);
+  external void cue();
   external void stop();
 }
 
@@ -26,6 +27,15 @@ class _BrowserCoach implements VoiceCoach {
     Urgency urgency = Urgency.background,
     CoachTone? tone,
   }) => _bridge?.say(text.toJS, urgency.index.toJS, tone?.name.toJS);
+
+  @override
+  void cue() {
+    try {
+      _bridge?.cue();
+    } catch (_) {
+      // A cached copy of the bridge from before the cue existed: no tick.
+    }
+  }
 
   @override
   void stop() => _bridge?.stop();

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:physioai/core/api/api_exception.dart';
+import 'package:physioai/core/voice/voice_coach.dart';
 import 'package:physioai/features/exercises/exercise_models.dart';
 import 'package:physioai/features/session/live_session.dart';
 import 'package:physioai/features/session/pose/pose_models.dart';
@@ -158,6 +159,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> startArmSession(
   WidgetTester tester, {
   FakePatientRepository? patient,
   int restSeconds = 30,
+  VoiceMuteStore? muteStore,
 }) async {
   final repository = (patient ?? FakePatientRepository())
     ..plan = plan('Shoulder plan', [armAbduction])
@@ -174,7 +176,11 @@ Future<({FakeCamera camera, FakePatientRepository patient})> startArmSession(
       minBrightness: 0.25,
       holdMs: 1500,
     );
-  final opened = await openSession(tester, patient: repository);
+  final opened = await openSession(
+    tester,
+    patient: repository,
+    muteStore: muteStore,
+  );
   await passCheck(tester, opened.camera);
   return opened;
 }

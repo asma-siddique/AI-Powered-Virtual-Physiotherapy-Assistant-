@@ -1,5 +1,7 @@
 // The spoken coach: what is said aloud during a session, for a patient who
 // is standing back from the screen and cannot read it.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart' hide within;
 import 'package:physioai/core/voice/voice_coach.dart';
@@ -346,4 +348,116 @@ void main() {
       expect(spokenCoach.said, ['2. Good.']);
     });
   });
+
+  group('The repetition tick (SCRUM-207)', () {
+    test('a muted coach plays no tick', () {
+      narrator.counted();
+      muted = true;
+      narrator.counted();
+
+      expect(voice.cues, 1);
+      expect(voice.lines, isEmpty);
+    });
+
+    testWidgets('one tick for each repetition counted, and none when muted', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester);
+      expect(spokenCoach.cues, 0);
+
+      await doRep(tester, opened.camera);
+      expect(spokenCoach.cues, 1);
+      await doRep(tester, opened.camera, elbow: 25);
+      expect(spokenCoach.cues, 2);
+
+      await tapKey(tester, 'voice-toggle');
+      await doRep(tester, opened.camera);
+      expect(spokenCoach.cues, 2);
+      // Still counted and sent.
+      expect(opened.patient.repetitionWrites, hasLength(3));
+    });
+
+    testWidgets('nothing is ticked while the session is paused', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester);
+
+      await tapKey(tester, 'pause-session');
+      await doRep(tester, opened.camera);
+
+      expect(spokenCoach.cues, 0);
+    });
+  });
+
+  group('Remembering that the coach is off (SCRUM-246)', () {
+    test(
+      'the choice is saved and read back by the next run of the app',
+      () async {
+        final store = InMemoryVoiceMuteStore();
+        final first = VoiceMuted(store);
+        await Future<void>.delayed(Duration.zero);
+        expect(first.state, isFalse);
+
+        first.set(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(store.muted, isTrue);
+
+        final next = VoiceMuted(store);
+        await Future<void>.delayed(Duration.zero);
+        expect(next.state, isTrue);
+      },
+    );
+
+    test(
+      'switching before the saved choice has been read is not undone',
+      () async {
+        final slow = _SlowMuteStore();
+        final muted = VoiceMuted(slow);
+
+        muted.set(false);
+        slow.answer.complete(true);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(muted.state, isFalse);
+        expect(slow.written, isFalse);
+      },
+    );
+
+    test('storage that cannot be read counts as switched on', () async {
+      final muted = VoiceMuted(SecureVoiceMuteStore());
+      await Future<void>.delayed(Duration.zero);
+
+      expect(muted.state, isFalse);
+    });
+
+    testWidgets('a coach switched off last time starts switched off', (
+      tester,
+    ) async {
+      final store = InMemoryVoiceMuteStore(true);
+      final opened = await startArmSession(tester, muteStore: store);
+      spokenCoach.lines.clear();
+
+      expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+      await doRep(tester, opened.camera);
+      expect(spokenCoach.lines, isEmpty);
+      expect(spokenCoach.cues, 0);
+
+      // Switched on again, and that is saved too.
+      await tapKey(tester, 'voice-toggle');
+      expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+      expect(store.muted, isFalse);
+    });
+  });
+}
+
+/// Storage that answers only when the test says so.
+class _SlowMuteStore implements VoiceMuteStore {
+  final answer = Completer<bool>();
+  bool? written;
+
+  @override
+  Future<bool> read() => answer.future;
+
+  @override
+  Future<void> write(bool muted) async => written = muted;
 }
