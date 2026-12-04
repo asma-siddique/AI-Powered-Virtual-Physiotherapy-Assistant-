@@ -136,6 +136,12 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   int? _restLeft;
   Timer? _restTimer;
 
+  /// The patient has paused the session themselves (SCRUM-204). The clock,
+  /// the rest countdown and the counting all wait until they resume. This
+  /// is the app's own pause; the safety pause on a RED repetition is
+  /// [_pause], which comes from the server.
+  bool _manualPause = false;
+
   /// The session once it has ended, for the summary.
   ExerciseSession? _finished;
 
@@ -257,7 +263,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       if (_startError == null) {
         _narrator.guidance(reading.guidance, frame.timeMs);
       }
-    } else if (_pause == null && _stopped == null && _restLeft == null) {
+    } else if (_pause == null &&
+        _stopped == null &&
+        _restLeft == null &&
+        !_manualPause) {
       // Not while resting: the patient may step away between sets.
       _narrator.guidance(
         reading.ok ? null : reading.guidance ?? 'Step back into view.',
@@ -317,7 +326,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       _narrator.started(requirements);
       unawaited(_savePainBefore());
       _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() => _elapsed += const Duration(seconds: 1));
+        // The clock stands still while the patient has paused.
+        if (mounted && !_manualPause) {
+          setState(() => _elapsed += const Duration(seconds: 1));
+        }
       });
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -365,7 +377,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     // Between sets nothing is counted. The frame rate above is still
     // followed, so the first set after the rest is not mistaken for slow
     // tracking.
-    if (_restLeft != null) return;
+    if (_restLeft != null || _manualPause) return;
     final draft = engine.add(frame, frame.timeMs - start);
     if (draft == null) return;
     _countedAt[draft] = DateTime.now();
@@ -383,7 +395,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     _restTimer?.cancel();
     setState(() => _restLeft = seconds);
     _restTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
+      if (!mounted || _manualPause) return;
       final left = (_restLeft ?? 1) - 1;
       if (left <= 0) {
         _endRest();
@@ -404,6 +416,23 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     setState(() => _restLeft = null);
     final engine = _engine;
     if (engine != null) _narrator.restOver(engine.currentSet);
+  }
+
+  /// The patient pauses the session themselves (SCRUM-204).
+  void _pauseManually() {
+    if (_manualPause || _pause != null || _finished != null) return;
+    setState(() => _manualPause = true);
+    _narrator.pausedByPatient();
+  }
+
+  /// Carries on after the patient's own pause. A movement half done when
+  /// they paused is forgotten: counting starts again from the resting
+  /// position.
+  void _resumeManually() {
+    if (!_manualPause) return;
+    _engine?.interrupt();
+    setState(() => _manualPause = false);
+    _narrator.resumedByPatient();
   }
 
   /// Drops the rest without announcing the next set, because a safety pause
@@ -457,8 +486,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               setNumber: stored.setNumber,
               repNumber: stored.repNumber,
             );
-            // A RED repetition at the end of a set pauses instead of resting.
+            // A RED repetition at the end of a set pauses instead of resting,
+            // and the safety pause takes the place of the patient's own.
             _cancelRest();
+            _manualPause = false;
             _pause = pause;
             _pauseError = null;
             _understood = false;
@@ -784,6 +815,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               foreground: Colors.white,
               background: AppColors.severityRed,
               icon: Icons.pause_rounded,
+            )
+          else if (live && _manualPause)
+            Pill(
+              'Paused',
+              foreground: Colors.white,
+              background: Colors.white.withValues(alpha: 0.18),
+              icon: Icons.pause_circle_outline_rounded,
             )
           else if (live && _restLeft != null)
             const Pill(
@@ -1273,6 +1311,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     return _Panel(
       handle: stacked,
       children: [
+        if (_manualPause) ...[
+          _ManualPauseCard(
+            key: const Key('manual-pause'),
+            onResume: _resumeManually,
+          ),
+          const SizedBox(height: 16),
+        ],
         if (counting) ...[
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -1479,6 +1524,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           ),
         ],
         const SizedBox(height: 20),
+        if (!done && !_manualPause) ...[
+          SecondaryButton(
+            key: const Key('pause-session'),
+            label: 'Pause',
+            icon: Icons.pause_rounded,
+            onPressed: _ending ? null : _pauseManually,
+            expand: true,
+          ),
+          const SizedBox(height: 10),
+        ],
         BusyButton(
           key: const Key('end-session'),
           // Every set done: finishing is the next step, not an early stop.
@@ -2769,6 +2824,62 @@ class _Understood extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Shown while the patient has paused the session themselves (SCRUM-204):
+/// what a pause means, and the way to carry on.
+class _ManualPauseCard extends StatelessWidget {
+  const _ManualPauseCard({super.key, required this.onResume});
+
+  final VoidCallback onResume;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.all(AppTheme.paddingM),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        border: Border.all(color: AppColors.navy.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.pause_circle_outline_rounded,
+                color: AppColors.navy,
+                size: 28,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text('Session paused', style: AppTheme.headingMedium),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'The timer has stopped and no movement is counted. Take your '
+            'time. When you resume, start again from your starting position.',
+            style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 14),
+          PrimaryButton(
+            buttonKey: const Key('resume-session'),
+            label: 'Resume',
+            trailingIcon: Icons.play_arrow_rounded,
+            onPressed: onResume,
+            expand: true,
+          ),
+        ],
       ),
     );
   }

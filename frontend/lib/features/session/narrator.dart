@@ -130,6 +130,18 @@ class SessionNarrator {
 
   void trackingBack() => _say('Tracking is back. Repetitions count again.');
 
+  /// The patient has paused the session themselves (SCRUM-204).
+  void pausedByPatient() {
+    _guidance = null;
+    _say('Paused. Nothing is counted until you resume.');
+  }
+
+  /// The patient has carried on after their own pause.
+  void resumedByPatient() => _say(
+    'Resumed. Return to your starting position and continue.',
+    urgency: Urgency.repetition,
+  );
+
   /// The rest between sets is over, or was skipped (SCRUM-173).
   void restOver(int nextSet) => _say(
     'Rest over. Return to your starting position and begin set $nextSet.',

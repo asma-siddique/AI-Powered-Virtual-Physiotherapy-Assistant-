@@ -988,4 +988,100 @@ void main() {
       expect(within('summary-repetitions', '3'), findsOneWidget);
     });
   });
+
+  // SCRUM-204: the patient's own pause, separate from the safety pause.
+  group('Pausing the session by hand', () {
+    testWidgets('movement while paused is not counted and the clock stops', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester);
+      await doRep(tester, opened.camera);
+      expect(textOf(tester, 'rep-count'), '1');
+
+      await tapKey(tester, 'pause-session');
+      expect(find.byKey(const Key('manual-pause')), findsOneWidget);
+      expect(find.text('Paused'), findsOneWidget);
+      expect(find.byKey(const Key('pause-session')), findsNothing);
+      final pausedAt = textOf(tester, 'session-timer');
+
+      await doRep(tester, opened.camera);
+      await doRep(tester, opened.camera);
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(opened.patient.repetitionWrites, hasLength(1));
+      expect(textOf(tester, 'rep-count'), '1');
+      expect(textOf(tester, 'session-timer'), pausedAt);
+
+      await tapKey(tester, 'resume-session');
+      expect(find.byKey(const Key('manual-pause')), findsNothing);
+      expect(find.text('Session in progress'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(textOf(tester, 'session-timer'), isNot(pausedAt));
+
+      await doRep(tester, opened.camera);
+      final next = opened.patient.repetitionWrites.last.repetition;
+      expect((next.setNumber, next.repNumber), (1, 2));
+    });
+
+    testWidgets('a movement half done when pausing is not finished off', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester);
+      final frames = repFrames(_clock);
+      _clock += 1000;
+      // Arms raised, then the pause, then the arms come down after resuming.
+      for (final frame in frames.sublist(0, 6)) {
+        await see(tester, opened.camera, frame);
+      }
+      await tapKey(tester, 'pause-session');
+      await tapKey(tester, 'resume-session');
+      for (final frame in frames.sublist(6)) {
+        await see(tester, opened.camera, frame);
+      }
+      expect(opened.patient.repetitionWrites, isEmpty);
+
+      await doRep(tester, opened.camera);
+      expect(opened.patient.repetitionWrites, hasLength(1));
+    });
+
+    testWidgets('pausing during the rest holds the countdown', (tester) async {
+      final opened = await startArmSession(tester);
+      for (var i = 0; i < 3; i++) {
+        await doRep(tester, opened.camera);
+      }
+      await tester.pump(const Duration(seconds: 5));
+      expect(textOf(tester, 'rest-countdown'), '0:25');
+
+      await tapKey(tester, 'pause-session');
+      await tester.pump(const Duration(seconds: 10));
+      expect(textOf(tester, 'rest-countdown'), '0:25');
+
+      await tapKey(tester, 'resume-session');
+      await tester.pump(const Duration(seconds: 1));
+      expect(textOf(tester, 'rest-countdown'), '0:24');
+    });
+
+    testWidgets('a paused session can still be ended', (tester) async {
+      final opened = await startArmSession(tester);
+      await doRep(tester, opened.camera);
+      await tapKey(tester, 'pause-session');
+
+      await tapKey(tester, 'end-session');
+      await tapKey(tester, 'confirm-end-session');
+
+      expect(opened.patient.ended, ['session-1']);
+      expect(within('summary-repetitions', '1'), findsOneWidget);
+    });
+
+    testWidgets('there is nothing to pause once every set is done', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester, restSeconds: 0);
+      for (var i = 0; i < 6; i++) {
+        await doRep(tester, opened.camera);
+      }
+      expect(find.byKey(const Key('prescription-done')), findsOneWidget);
+      expect(find.byKey(const Key('pause-session')), findsNothing);
+    });
+  });
 }
