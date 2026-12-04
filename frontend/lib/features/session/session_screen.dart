@@ -131,6 +131,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   /// for the row of dots under the counter.
   final _tiers = <(int, int), FeedbackTier>{};
 
+  /// Seconds left of the rest between two sets, or null when the patient is
+  /// not resting (SCRUM-173). Nothing is counted while it runs.
+  int? _restLeft;
+  Timer? _restTimer;
+
   /// The session once it has ended, for the summary.
   ExerciseSession? _finished;
 
@@ -160,6 +165,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   void dispose() {
     _clock?.cancel();
     _retry?.cancel();
+    _restTimer?.cancel();
     _slowStart?.cancel();
     _frames?.cancel();
     _requirements?.close();
@@ -251,7 +257,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       if (_startError == null) {
         _narrator.guidance(reading.guidance, frame.timeMs);
       }
-    } else if (_pause == null && _stopped == null) {
+    } else if (_pause == null && _stopped == null && _restLeft == null) {
+      // Not while resting: the patient may step away between sets.
       _narrator.guidance(
         reading.ok ? null : reading.guidance ?? 'Step back into view.',
         frame.timeMs,
@@ -355,11 +362,56 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       }
     }
     if (rate != null && rate.slow) return;
+    // Between sets nothing is counted. The frame rate above is still
+    // followed, so the first set after the rest is not mistaken for slow
+    // tracking.
+    if (_restLeft != null) return;
     final draft = engine.add(frame, frame.timeMs - start);
     if (draft == null) return;
     _countedAt[draft] = DateTime.now();
     _unsent.add(draft);
+    final rest = _tracker?.requirements.restSeconds ?? 0;
+    if (rest > 0 && engine.repsInSet == 0 && !engine.prescriptionDone) {
+      // That repetition finished a set and another one follows.
+      _startRest(rest);
+    }
     _send();
+  }
+
+  /// Starts the prescribed rest between two sets as a countdown (SCRUM-173).
+  void _startRest(int seconds) {
+    _restTimer?.cancel();
+    setState(() => _restLeft = seconds);
+    _restTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final left = (_restLeft ?? 1) - 1;
+      if (left <= 0) {
+        _endRest();
+      } else {
+        setState(() => _restLeft = left);
+      }
+    });
+  }
+
+  /// Ends the rest because its time is up or the patient skipped it. The
+  /// next set is counted from the resting position, not from wherever the
+  /// patient happens to be when the rest ends.
+  void _endRest() {
+    if (_restLeft == null) return;
+    _restTimer?.cancel();
+    _restTimer = null;
+    _engine?.interrupt();
+    setState(() => _restLeft = null);
+    final engine = _engine;
+    if (engine != null) _narrator.restOver(engine.currentSet);
+  }
+
+  /// Drops the rest without announcing the next set, because a safety pause
+  /// or the server's count has taken over. Call inside setState.
+  void _cancelRest() {
+    _restTimer?.cancel();
+    _restTimer = null;
+    _restLeft = null;
   }
 
   /// Stores queued repetitions one at a time, in the order they were counted.
@@ -405,6 +457,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               setNumber: stored.setNumber,
               repNumber: stored.repNumber,
             );
+            // A RED repetition at the end of a set pauses instead of resting.
+            _cancelRest();
             _pause = pause;
             _pauseError = null;
             _understood = false;
@@ -457,6 +511,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       _unsent.clear();
       _engine?.rewindToCount(current.totals.repetitions);
       setState(() {
+        _cancelRest();
         if (current.pause != null && _pause == null) _understood = false;
         _pause = current.pause;
         if (current.status != 'active' && current.status != 'paused') {
@@ -505,30 +560,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   void _leave() => context.go('/patient/plan');
 
-  Future<void> _end() async {
+  /// Ends the session and shows its summary. Asks first, unless [confirm] is
+  /// false: finishing after the last set loses nothing, so it does not ask.
+  Future<void> _end({bool confirm = true}) async {
     final session = _session;
     if (session == null || _ending) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('End this session?'),
-        content: const Text(
-          'Your session will be saved with what you have done so far.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Keep going'),
-          ),
-          FilledButton(
-            key: const Key('confirm-end-session'),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('End session'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+    if (confirm && !await _confirmEnd()) return;
+    if (!mounted) return;
     setState(() => _ending = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -552,6 +590,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       if (!mounted) return;
       setState(() {
         _ending = false;
+        _cancelRest();
         _finished = ended;
       });
       _narrator.finished(ended);
@@ -560,6 +599,30 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       setState(() => _ending = false);
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
     }
+  }
+
+  Future<bool> _confirmEnd() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('End this session?'),
+        content: const Text(
+          'Your session will be saved with what you have done so far.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep going'),
+          ),
+          FilledButton(
+            key: const Key('confirm-end-session'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('End session'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
   }
 
   static String _minutes(Duration time) {
@@ -721,6 +784,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               foreground: Colors.white,
               background: AppColors.severityRed,
               icon: Icons.pause_rounded,
+            )
+          else if (live && _restLeft != null)
+            const Pill(
+              'Resting',
+              foreground: AppColors.primaryMint,
+              background: Color(0x2600BFA5),
+              icon: Icons.self_improvement_rounded,
             )
           else if (live)
             const Pill(
@@ -1282,18 +1352,35 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               tone: BannerTone.success,
               icon: Icons.emoji_events_outlined,
               message:
-                  'You have done every set. End the session when you are ready.',
+                  'You have done every set. Finish the session to see your '
+                  'summary.',
             )
-          else if (stored != null)
-            _feedback(requirements, stored)
-          else
-            const InlineBanner(
-              key: Key('rep-feedback'),
-              tone: BannerTone.info,
-              icon: Icons.accessibility_new_rounded,
-              message:
-                  'Start when you are ready. Each repetition is counted for you.',
-            ),
+          else ...[
+            // The last repetition's feedback stays in view during the rest,
+            // so a correction can still be read before the next set.
+            if (stored != null)
+              _feedback(requirements, stored)
+            else if (_restLeft == null)
+              const InlineBanner(
+                key: Key('rep-feedback'),
+                tone: BannerTone.info,
+                icon: Icons.accessibility_new_rounded,
+                message:
+                    'Start when you are ready. Each repetition is counted '
+                    'for you.',
+              ),
+            if (_restLeft != null) ...[
+              if (stored != null) const SizedBox(height: 12),
+              _RestCard(
+                key: const Key('rest'),
+                secondsLeft: _restLeft!,
+                totalSeconds: requirements.restSeconds,
+                nextSet: engine.currentSet,
+                sets: requirements.sets,
+                onSkip: _endRest,
+              ),
+            ],
+          ],
         ] else ...[
           Text('Follow the guide', style: AppTheme.headingLarge),
           const SizedBox(height: 4),
@@ -1394,10 +1481,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         const SizedBox(height: 20),
         BusyButton(
           key: const Key('end-session'),
-          label: 'End Session',
-          icon: Icons.flag_rounded,
+          // Every set done: finishing is the next step, not an early stop.
+          label: done ? 'Finish Session' : 'End Session',
+          icon: done ? Icons.check_rounded : Icons.flag_rounded,
           busy: _ending,
-          onPressed: _end,
+          onPressed: done ? () => _end(confirm: false) : _end,
         ),
       ],
     );
@@ -2681,6 +2769,116 @@ class _Understood extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The rest between two sets: a countdown the patient can read from across
+/// the room, how far it has gone, and a way to skip it (SCRUM-173).
+class _RestCard extends StatelessWidget {
+  const _RestCard({
+    super.key,
+    required this.secondsLeft,
+    required this.totalSeconds,
+    required this.nextSet,
+    required this.sets,
+    required this.onSkip,
+  });
+
+  final int secondsLeft;
+  final int totalSeconds;
+
+  /// The set that starts when the rest ends, from 1.
+  final int nextSet;
+  final int sets;
+  final VoidCallback onSkip;
+
+  static String _clock(int seconds) =>
+      '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final progress = totalSeconds <= 0
+        ? 0.0
+        : (secondsLeft / totalSeconds).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.all(AppTheme.paddingM),
+      decoration: BoxDecoration(
+        color: AppColors.primaryMint.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        border: Border.all(
+          color: AppColors.primaryMint.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.self_improvement_rounded,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                // Announced once when the rest starts, not every second.
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    'Rest before set $nextSet of $sets',
+                    style: AppTheme.labelBold.copyWith(
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+              ),
+              Semantics(
+                label: 'Rest time left: $secondsLeft seconds',
+                excludeSemantics: true,
+                child: Text(
+                  _clock(secondsLeft),
+                  key: const Key('rest-countdown'),
+                  style: const TextStyle(
+                    fontSize: 36,
+                    height: 1,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // The countdown above already says how long is left.
+          ExcludeSemantics(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(100),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 6,
+                color: AppColors.primaryMint,
+                backgroundColor: AppColors.primaryMint.withValues(alpha: 0.15),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Relax and breathe. Repetitions are not counted while you rest. '
+            'Set $nextSet starts when the timer ends.',
+            style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 12),
+          SecondaryButton(
+            key: const Key('skip-rest'),
+            label: 'Skip rest',
+            icon: Icons.skip_next_rounded,
+            onPressed: onSkip,
+            expand: true,
+          ),
+        ],
       ),
     );
   }

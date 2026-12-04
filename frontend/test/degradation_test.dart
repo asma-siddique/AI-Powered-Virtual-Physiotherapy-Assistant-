@@ -114,9 +114,12 @@ void main() {
       expect(opened.patient.storedRepetitions, hasLength(1));
 
       opened.patient.repetitionFailure = ApiException.network;
-      // She carries on exercising: the rest of the set and into the next.
+      // She carries on exercising: the rest of the set and into the next,
+      // skipping the rest between them (counted on the device, so it works
+      // without a connection).
       await doRep(tester, opened.camera, elbow: 25);
       await doRep(tester, opened.camera);
+      await tapKey(tester, 'skip-rest');
       await doRep(tester, opened.camera, lean: 7);
 
       // The count on screen keeps up with her; the server's verdicts wait.

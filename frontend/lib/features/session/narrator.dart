@@ -114,7 +114,7 @@ class SessionNarrator {
         );
       } else {
         parts.add(
-          'All sets complete. Well done. End the session to see your '
+          'All sets complete. Well done. Finish the session to see your '
           'summary.',
         );
       }
@@ -129,6 +129,12 @@ class SessionNarrator {
   }
 
   void trackingBack() => _say('Tracking is back. Repetitions count again.');
+
+  /// The rest between sets is over, or was skipped (SCRUM-173).
+  void restOver(int nextSet) => _say(
+    'Rest over. Return to your starting position and begin set $nextSet.',
+    urgency: Urgency.repetition,
+  );
 
   /// The patient has confirmed the safety message and the session carries on.
   void resumed() {
