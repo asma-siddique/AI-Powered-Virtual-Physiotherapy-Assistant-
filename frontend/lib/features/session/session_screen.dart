@@ -2157,6 +2157,18 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                       ),
                     ],
                     const SizedBox(height: 14),
+                    // What was said before starting, or that nothing was
+                    // (SCRUM-389).
+                    Text(
+                      _painBefore == null
+                          ? 'Pain before you started: not answered.'
+                          : 'Pain before you started: $_painBefore out of 10.',
+                      key: const Key('summary-pain-before'),
+                      style: text.bodyMedium?.copyWith(
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     PainAfterCard(sessionId: ended.id),
                     const SizedBox(height: 22),
                     PrimaryButton(

@@ -264,6 +264,12 @@ class SessionCard extends StatelessWidget {
                           ),
                         if (session.formScore == null && !session.isUnderWay)
                           const Pill.neutral('Not scored'),
+                        if (!session.isUnderWay)
+                          Pill.neutral(
+                            painShort(session.painBefore, session.painAfter),
+                            key: Key('pain-${session.id}'),
+                            icon: Icons.healing_outlined,
+                          ),
                         TierBreakdown(totals: session.totals),
                       ],
                     ),
@@ -588,16 +594,17 @@ class _SessionDetailDialogState extends State<_SessionDetailDialog> {
                     repetitions: session.repetitions.length,
                   ),
                 ],
-                if (session.painBefore != null ||
-                    session.painAfter != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    'Pain (0 to 10): ${_painText(session.painBefore)} before, '
-                    '${_painText(session.painAfter)} after.',
-                    key: const Key('detail-pain'),
-                    style: text.bodyMedium,
-                  ),
-                ],
+                // Always said, so no answer is never mistaken for no pain
+                // (SCRUM-389).
+                const SizedBox(height: 12),
+                Text(
+                  session.painBefore == null && session.painAfter == null
+                      ? 'Pain (0 to 10): not answered.'
+                      : 'Pain (0 to 10): ${_painText(session.painBefore)} '
+                            'before, ${_painText(session.painAfter)} after.',
+                  key: const Key('detail-pain'),
+                  style: text.bodyMedium,
+                ),
                 if (session.patientNote != null) ...[
                   const SizedBox(height: 12),
                   _NoteBlock(
@@ -1371,6 +1378,15 @@ class _TrendPainter extends CustomPainter {
 
 /// A pain rating in words: a missing answer is said, never shown as 0.
 String _painText(int? score) => score == null ? 'not answered' : '$score';
+
+/// The pain reported around a session, short enough for a list
+/// (SCRUM-389). No answer is said as such, never shown as 0.
+String painShort(int? before, int? after) => switch ((before, after)) {
+  (null, null) => 'Pain not answered',
+  (final b?, null) => 'Pain $b/10 before',
+  (null, final a?) => 'Pain $a/10 after',
+  (final b?, final a?) => 'Pain $b/10 before, $a/10 after',
+};
 
 class _NoteBlock extends StatelessWidget {
   const _NoteBlock({super.key, required this.label, required this.note});
