@@ -8,6 +8,7 @@ import '../chat/chat_pages.dart';
 import '../insights/insights_repository.dart';
 import '../insights/insights_widgets.dart';
 import '../progress/progress_pages.dart';
+import '../progress/history_view.dart';
 import '../progress/session_widgets.dart';
 import '../session/session_records.dart';
 import '../shell/page_widgets.dart';
@@ -100,18 +101,15 @@ class _PatientDetailPageState extends ConsumerState<PatientDetailPage> {
               ),
               _Section.sessions => _SessionsOf(
                 patient: patient,
-                builder: (sessions) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final session in sessions)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: SessionCard(
-                          session: session,
-                          onOpen: () => _open(session, patient),
-                        ),
-                      ),
-                  ],
+                // The same filters and paging as the patient's own history,
+                // over the sessions already loaded (SCRUM-324).
+                builder: (sessions) => SessionHistoryView(
+                  exercises: exercisesIn(sessions),
+                  emptyMessage:
+                      '${patient.fullName} has not finished a session yet.',
+                  onOpen: (session) => _open(session, patient),
+                  results: (filter, list) =>
+                      list(applyHistoryFilter(sessions, filter)),
                 ),
               ),
               _Section.insights => _Insights(patientId: patient.id),

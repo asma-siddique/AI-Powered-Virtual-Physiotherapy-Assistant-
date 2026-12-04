@@ -38,6 +38,19 @@ final patientSessionsProvider = FutureProvider.autoDispose<List<SessionBrief>>(
   (ref) => ref.watch(patientRepositoryProvider).sessions(),
 );
 
+/// The patient's history with filters (SCRUM-324): each filter is its own
+/// request, so a new filter never shows what an earlier one found.
+final patientHistoryProvider = FutureProvider.autoDispose
+    .family<List<SessionBrief>, HistoryFilter>(
+      (ref, filter) => ref
+          .watch(patientRepositoryProvider)
+          .sessions(
+            exerciseId: filter.exerciseId,
+            since: filter.since,
+            until: filter.until,
+          ),
+    );
+
 class PatientRepository {
   PatientRepository(this._api);
 

@@ -568,3 +568,17 @@ String formatDuration(int seconds) {
   if (minutes == 0) return rest == 1 ? '1 second' : '$rest seconds';
   return '$minutes min ${rest.toString().padLeft(2, '0')} s';
 }
+
+/// Which sessions a history shows: one exercise or all, and sessions
+/// started from [since] and before [until] (SCRUM-324).
+typedef HistoryFilter = ({
+  String? exerciseId,
+  DateTime? since,
+  DateTime? until,
+});
+
+const HistoryFilter noHistoryFilter = (
+  exerciseId: null,
+  since: null,
+  until: null,
+);

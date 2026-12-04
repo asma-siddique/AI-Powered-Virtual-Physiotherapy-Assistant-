@@ -1092,12 +1092,20 @@ class FakePatientRepository implements PatientRepository {
   final sessionDetails = <String, SessionDetail>{};
   ApiException? historyFailure;
 
+  /// Every history request, with its filters.
+  final historyQueries = <HistoryFilter>[];
+
+  /// While set, history requests wait until it is completed.
+  Completer<void>? historyGate;
+
   @override
   Future<List<SessionBrief>> sessions({
     String? exerciseId,
     DateTime? since,
     DateTime? until,
   }) async {
+    historyQueries.add((exerciseId: exerciseId, since: since, until: until));
+    if (historyGate case final gate?) await gate.future;
     if (historyFailure != null) throw historyFailure!;
     return [
       for (final session in history)

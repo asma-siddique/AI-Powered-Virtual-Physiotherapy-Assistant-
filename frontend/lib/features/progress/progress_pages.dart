@@ -11,6 +11,7 @@ import '../exercises/exercise_models.dart';
 import '../patient/patient_repository.dart';
 import '../session/session_records.dart';
 import '../shell/page_widgets.dart';
+import 'history_view.dart';
 import 'session_widgets.dart';
 
 void _open(BuildContext context, WidgetRef ref, SessionBrief session) =>
@@ -19,13 +20,18 @@ void _open(BuildContext context, WidgetRef ref, SessionBrief session) =>
       load: () => ref.read(patientRepositoryProvider).sessionDetail(session.id),
     );
 
-/// "Session History": every session the patient has finished, newest first.
+/// "Session History": every session the patient has finished, newest first,
+/// with filters by exercise and date and a page at a time (SCRUM-324).
+/// Opening a session shows it over the list, so closing it comes back to
+/// the same filters, page and place (SCRUM-328).
 class SessionHistoryPage extends ConsumerWidget {
   const SessionHistoryPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sessions = ref.watch(patientSessionsProvider);
+    // Every session, for the exercises to choose from; also the list itself
+    // while nothing is filtered, so that is not asked for twice.
+    final all = ref.watch(patientSessionsProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -33,31 +39,27 @@ class SessionHistoryPage extends ConsumerWidget {
           title: 'Session History',
           subtitle: 'Every session you have done, most recent first.',
         ),
-        AsyncSection(
-          value: sessions,
-          onRetry: () => ref.invalidate(patientSessionsProvider),
-          builder: (sessions) => sessions.isEmpty
-              ? const AppCard(
-                  child: EmptyState(
-                    icon: Icons.history_rounded,
-                    message:
-                        'You have not finished a session yet.\n'
-                        'Start one from My Exercise Plan and it will appear here.',
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final session in sessions)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: SessionCard(
-                          session: session,
-                          onOpen: () => _open(context, ref, session),
-                        ),
-                      ),
-                  ],
-                ),
+        SessionHistoryView(
+          exercises: exercisesIn(all.valueOrNull ?? const []),
+          emptyMessage:
+              'You have not finished a session yet.\n'
+              'Start one from My Exercise Plan and it will appear here.',
+          onOpen: (session) => _open(context, ref, session),
+          results: (filter, list) => Consumer(
+            builder: (context, ref, _) {
+              final unfiltered = filter == noHistoryFilter;
+              final sessions = unfiltered
+                  ? all
+                  : ref.watch(patientHistoryProvider(filter));
+              return AsyncSection(
+                value: sessions,
+                onRetry: () => unfiltered
+                    ? ref.invalidate(patientSessionsProvider)
+                    : ref.invalidate(patientHistoryProvider(filter)),
+                builder: list,
+              );
+            },
+          ),
         ),
       ],
     );
