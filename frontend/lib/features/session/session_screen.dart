@@ -10,12 +10,16 @@ import '../../core/animations.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/voice/voice_coach.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/hologram/holo_figure.dart';
 import '../../core/widgets/ui_components.dart';
 import '../patient/patient_repository.dart';
 import '../shell/page_widgets.dart';
+import 'improvements.dart';
 import 'live_session.dart';
+import 'narrator.dart';
+import 'tracking_rate.dart';
 import 'pain.dart';
 import 'pose/pose_models.dart';
 import 'pose/pose_source.dart';
@@ -60,6 +64,15 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   CameraException? _cameraProblem;
   bool _cameraOn = false;
 
+  /// The camera has been starting for so long that a way to try again is
+  /// offered: no screen of this app waits for ever without one (US 9.2).
+  bool _cameraSlow = false;
+  Timer? _slowStart;
+
+  /// Goes up with every start, so a start that was given up on cannot
+  /// report its result over the one that replaced it.
+  int _cameraAttempt = 0;
+
   ExerciseSession? _session;
 
   /// The optional pain rating chosen during the camera check. It is sent
@@ -73,6 +86,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   LiveSessionEngine? _engine;
 
+  /// How fast the camera is being tracked during the session; below the
+  /// server's minimum nothing is counted (SCRUM-345).
+  TrackingRate? _rate;
+
+  /// Shown while repetitions are not being counted or were not scored
+  /// because tracking was too slow.
+  String? _slowNotice;
+
   /// The camera's clock at the first frame of the session.
   double? _sessionStartMs;
 
@@ -85,6 +106,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   /// The last repetition the server stored: where on-screen feedback comes from.
   RecordedRepetition? _lastStored;
+
+  /// When each repetition was counted, and how many milliseconds its
+  /// feedback then took to reach the screen (US 3.4: within 300 ms). Sent
+  /// with the end of the session. The pose model's own time per frame comes
+  /// before the count and is not in it.
+  final _countedAt = Expando<DateTime>();
+  final _feedbackMs = <int>[];
+
+  /// The most the server keeps for one session.
+  static const _maxTimedRepetitions = 500;
   String? _saveProblem;
 
   /// Set when the session can take no more repetitions (ended elsewhere).
@@ -101,14 +132,50 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   /// for the row of dots under the counter.
   final _tiers = <(int, int), FeedbackTier>{};
 
+  /// Every repetition the server stored in this session, by id, for the
+  /// summary's "What to improve" (SCRUM-284).
+  final _stored = <String, RecordedRepetition>{};
+
+  /// Seconds left of the rest between two sets, or null when the patient is
+  /// not resting (SCRUM-173). Nothing is counted while it runs.
+  int? _restLeft;
+  Timer? _restTimer;
+
+  /// The patient has paused the session themselves (SCRUM-204). The clock,
+  /// the rest countdown and the counting all wait until they resume. This
+  /// is the app's own pause; the safety pause on a RED repetition is
+  /// [_pause], which comes from the server.
+  bool _manualPause = false;
+
+  /// After a safety pause is acknowledged, counting waits for a short
+  /// countdown and then for the patient to be back in view (SCRUM-245):
+  /// 3, 2, 1, then 0 while waiting to see them. Null when not getting ready.
+  int? _resumeIn;
+  Timer? _resumeTimer;
+
+  /// Seconds of the countdown after a safety pause.
+  static const resumeCountdown = 3;
+
   /// The session once it has ended, for the summary.
   ExerciseSession? _finished;
+
+  /// Reads the screen's guidance aloud for a patient standing back from it.
+  late final SessionNarrator _narrator;
 
   @override
   void initState() {
     super.initState();
     _cameraHold = ref.listenManual(poseSourceProvider, (_, _) {});
     _source = _cameraHold.read();
+    _narrator = SessionNarrator(
+      ref.read(voiceCoachProvider),
+      muted: () => ref.read(voiceMutedProvider),
+    );
+    // Nothing from elsewhere in the app may cover the session, least of
+    // all its safety feedback (SCRUM-428): notices wait until it is over.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    });
     _requirements = ref.listenManual(
       precheckRequirementsProvider(widget.itemId),
       (_, next) {
@@ -123,29 +190,63 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   void dispose() {
     _clock?.cancel();
     _retry?.cancel();
+    _restTimer?.cancel();
+    _resumeTimer?.cancel();
+    _slowStart?.cancel();
     _frames?.cancel();
     _requirements?.close();
+    _narrator.silence();
     // Letting go of the camera is what switches it off.
     _cameraHold.close();
     super.dispose();
   }
 
   Future<void> _begin(PrecheckRequirements requirements) async {
-    _tracker = PrecheckTracker(requirements);
+    _tracker = PrecheckTracker(requirements, aspectRatio: _source.aspectRatio);
     await _startCamera();
   }
 
+  /// How long the camera and the movement tracker may take to start before
+  /// the patient is offered a way to try again.
+  static const slowCameraAfter = Duration(seconds: 20);
+
   Future<void> _startCamera() async {
-    setState(() => _cameraProblem = null);
+    final attempt = ++_cameraAttempt;
+    setState(() {
+      _cameraProblem = null;
+      _cameraSlow = false;
+    });
+    _slowStart?.cancel();
+    _slowStart = Timer(slowCameraAfter, () {
+      if (mounted && attempt == _cameraAttempt && !_cameraOn) {
+        setState(() => _cameraSlow = true);
+      }
+    });
     try {
       await _source.start();
     } on CameraException catch (problem) {
-      if (mounted) setState(() => _cameraProblem = problem);
+      if (!mounted || attempt != _cameraAttempt) return;
+      _slowStart?.cancel();
+      setState(() {
+        _cameraProblem = problem;
+        _cameraSlow = false;
+      });
       return;
     }
-    if (!mounted) return;
-    setState(() => _cameraOn = true);
+    if (!mounted || attempt != _cameraAttempt) return;
+    _slowStart?.cancel();
+    setState(() {
+      _cameraOn = true;
+      _cameraSlow = false;
+    });
     _frames = _source.frames.listen(_onFrame);
+  }
+
+  /// Gives up on a start that is taking too long and begins again.
+  Future<void> _restartCamera() async {
+    _cameraAttempt++;
+    await _source.stop();
+    if (mounted) await _startCamera();
   }
 
   void _onFrame(PoseFrame frame) {
@@ -158,14 +259,47 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       // patient is still in view; the hold is not restarted.
       _reading = _session == null
           ? tracker.add(frame)
-          : judgeSetup(frame, tracker.requirements);
+          : judgeSetup(
+              frame,
+              tracker.requirements,
+              aspectRatio: _source.aspectRatio,
+            );
     });
+    _speakGuidance(frame);
+    if (_resumeIn == 0) _finishResume();
     if (_session == null &&
         tracker.ready &&
         !_starting &&
         _startError == null) {
       _start();
     }
+  }
+
+  /// Says where to stand: all through the camera check, and during the
+  /// session whenever the patient has drifted out of the camera's view.
+  void _speakGuidance(PoseFrame frame) {
+    final reading = _reading;
+    if (reading == null || _finished != null || _ending) return;
+    if (_session == null) {
+      if (_startError == null) {
+        _narrator.guidance(reading.guidance, frame.timeMs);
+      }
+    } else if (_pause == null &&
+        _stopped == null &&
+        _restLeft == null &&
+        !_manualPause) {
+      // Not while resting: the patient may step away between sets.
+      _narrator.guidance(
+        reading.ok ? null : reading.guidance ?? 'Step back into view.',
+        frame.timeMs,
+      );
+    }
+  }
+
+  void _toggleVoice() {
+    final muted = !ref.read(voiceMutedProvider);
+    ref.read(voiceMutedProvider.notifier).set(muted);
+    if (muted) _narrator.silence();
   }
 
   /// Sends the pain rating chosen before the session, if there is one.
@@ -205,11 +339,18 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           repsPerSet: requirements.reps,
           minVisibility: requirements.minVisibility,
           aspectRatio: _source.aspectRatio,
+          series: session.series,
         );
+        _rate = TrackingRate(minRate: requirements.minFrameRate);
+        _slowNotice = null;
       });
+      _narrator.started(requirements);
       unawaited(_savePainBefore());
       _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() => _elapsed += const Duration(seconds: 1));
+        // The clock stands still while the patient has paused.
+        if (mounted && !_manualPause) {
+          setState(() => _elapsed += const Duration(seconds: 1));
+        }
       });
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -240,10 +381,122 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       return;
     }
     final start = _sessionStartMs ??= frame.timeMs;
+    final rate = _rate;
+    if (rate != null && rate.add(frame.timeMs)) {
+      if (rate.slow) {
+        // A movement half-seen at this rate is not counted; counting starts
+        // again from the resting position once tracking is good.
+        engine.interrupt();
+        setState(() => _slowNotice = trackingSlowMessage);
+        _narrator.trackingSlow(trackingSlowMessage);
+      } else {
+        setState(() => _slowNotice = null);
+        _narrator.trackingBack();
+      }
+    }
+    if (rate != null && rate.slow) return;
+    // Between sets nothing is counted. The frame rate above is still
+    // followed, so the first set after the rest is not mistaken for slow
+    // tracking.
+    if (_restLeft != null || _manualPause || _resumeIn != null) return;
     final draft = engine.add(frame, frame.timeMs - start);
     if (draft == null) return;
+    _countedAt[draft] = DateTime.now();
     _unsent.add(draft);
+    // A tick at once, before the server has judged it (SCRUM-207).
+    _narrator.counted();
+    final rest = _tracker?.requirements.restSeconds ?? 0;
+    if (rest > 0 && engine.repsInSet == 0 && !engine.prescriptionDone) {
+      // That repetition finished a set and another one follows.
+      _startRest(rest);
+    }
     _send();
+  }
+
+  /// Starts the prescribed rest between two sets as a countdown (SCRUM-173).
+  void _startRest(int seconds) {
+    _restTimer?.cancel();
+    setState(() => _restLeft = seconds);
+    _restTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _manualPause) return;
+      final left = (_restLeft ?? 1) - 1;
+      if (left <= 0) {
+        _endRest();
+      } else {
+        setState(() => _restLeft = left);
+      }
+    });
+  }
+
+  /// Ends the rest because its time is up or the patient skipped it. The
+  /// next set is counted from the resting position, not from wherever the
+  /// patient happens to be when the rest ends.
+  void _endRest() {
+    if (_restLeft == null) return;
+    _restTimer?.cancel();
+    _restTimer = null;
+    _engine?.interrupt();
+    setState(() => _restLeft = null);
+    final engine = _engine;
+    if (engine != null) _narrator.restOver(engine.currentSet);
+  }
+
+  /// Starts the countdown that follows an acknowledged safety pause
+  /// (SCRUM-245). Call inside setState.
+  void _startResumeCountdown() {
+    _resumeTimer?.cancel();
+    _resumeIn = resumeCountdown;
+    _resumeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final left = (_resumeIn ?? 1) - 1;
+      setState(() => _resumeIn = left < 0 ? 0 : left);
+      if (left <= 0) {
+        _resumeTimer?.cancel();
+        _resumeTimer = null;
+        _finishResume();
+      }
+    });
+  }
+
+  /// Counting starts again once the countdown is over and the patient is
+  /// back in the camera's view, from the resting position.
+  void _finishResume() {
+    if (_resumeIn != 0 || !(_reading?.ok ?? false)) return;
+    _engine?.interrupt();
+    setState(() => _resumeIn = null);
+  }
+
+  /// Drops the countdown, because the session paused again or ended. Call
+  /// inside setState.
+  void _cancelResume() {
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    _resumeIn = null;
+  }
+
+  /// The patient pauses the session themselves (SCRUM-204).
+  void _pauseManually() {
+    if (_manualPause || _pause != null || _finished != null) return;
+    setState(() => _manualPause = true);
+    _narrator.pausedByPatient();
+  }
+
+  /// Carries on after the patient's own pause. A movement half done when
+  /// they paused is forgotten: counting starts again from the resting
+  /// position.
+  void _resumeManually() {
+    if (!_manualPause) return;
+    _engine?.interrupt();
+    setState(() => _manualPause = false);
+    _narrator.resumedByPatient();
+  }
+
+  /// Drops the rest without announcing the next set, because a safety pause
+  /// or the server's count has taken over. Call inside setState.
+  void _cancelRest() {
+    _restTimer?.cancel();
+    _restTimer = null;
+    _restLeft = null;
   }
 
   /// Stores queued repetitions one at a time, in the order they were counted.
@@ -264,10 +517,22 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         );
         if (!mounted) return;
         _unsent.remove(draft);
+        final counted = _countedAt[draft];
+        if (counted != null) {
+          // Measured once the frame showing the feedback has been drawn.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (_feedbackMs.length < _maxTimedRepetitions) {
+              _feedbackMs.add(
+                DateTime.now().difference(counted).inMilliseconds,
+              );
+            }
+          });
+        }
         setState(() {
           _lastStored = stored;
           _saveProblem = null;
           _tiers[(stored.setNumber, stored.repNumber)] = stored.tier;
+          _stored[stored.id] = stored;
           final pause = stored.pause;
           if (pause != null) {
             // Anything counted after the RED repetition happened while the
@@ -278,11 +543,20 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               setNumber: stored.setNumber,
               repNumber: stored.repNumber,
             );
+            // A RED repetition at the end of a set pauses instead of resting,
+            // and the safety pause takes the place of the patient's own.
+            _cancelRest();
+            _cancelResume();
+            _manualPause = false;
             _pause = pause;
             _pauseError = null;
             _understood = false;
           }
         });
+        final requirements = _tracker?.requirements;
+        if (requirements != null) {
+          _narrator.repetition(stored, requirements: requirements);
+        }
       } on ApiException catch (error) {
         if (!mounted) return;
         if (error.code == ApiException.network.code) {
@@ -296,6 +570,12 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           _retry = Timer(const Duration(seconds: 2), _send);
         } else if (error.code == 'session_paused') {
           await _matchServer();
+        } else if (error.code == 'tracking_too_slow') {
+          // Not stored, so not counted: the count goes back to what the
+          // server holds, and the patient is told why.
+          await _matchServer();
+          if (mounted) setState(() => _slowNotice = error.message);
+          _narrator.trackingSlow(error.message);
         } else {
           _unsent.clear();
           setState(() {
@@ -320,6 +600,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       _unsent.clear();
       _engine?.rewindToCount(current.totals.repetitions);
       setState(() {
+        _cancelRest();
+        if (current.pause != null) _cancelResume();
         if (current.pause != null && _pause == null) _understood = false;
         _pause = current.pause;
         if (current.status != 'active' && current.status != 'paused') {
@@ -348,14 +630,17 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           );
       if (!mounted) return;
       // The next repetition is counted from the resting position, not from
-      // wherever the patient happens to be standing when they press the button.
+      // wherever the patient happens to be standing when they press the
+      // button, and only after a short countdown with them back in view.
       _engine?.interrupt();
       setState(() {
         _pause = null;
         _acknowledging = false;
         _understood = false;
         _lastStored = null;
+        _startResumeCountdown();
       });
+      _narrator.resumed();
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -367,9 +652,49 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   void _leave() => context.go('/patient/plan');
 
-  Future<void> _end() async {
+  /// Ends the session and shows its summary. Asks first, unless [confirm] is
+  /// false: finishing after the last set loses nothing, so it does not ask.
+  Future<void> _end({bool confirm = true}) async {
     final session = _session;
     if (session == null || _ending) return;
+    if (confirm && !await _confirmEnd()) return;
+    if (!mounted) return;
+    setState(() => _ending = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      // A repetition on its way to the server is let through first, so the
+      // summary counts it.
+      _retry?.cancel();
+      _send();
+      await _sending;
+      if (!mounted) return;
+      await _savePainBefore();
+      if (!mounted) return;
+      final ended = await ref
+          .read(patientRepositoryProvider)
+          .endSession(session.id, feedbackMs: List.of(_feedbackMs));
+      _clock?.cancel();
+      _retry?.cancel();
+      // The camera is not needed for the summary, so it goes off now rather
+      // than when the screen closes.
+      unawaited(_frames?.cancel());
+      unawaited(_source.stop());
+      if (!mounted) return;
+      setState(() {
+        _ending = false;
+        _cancelRest();
+        _cancelResume();
+        _finished = ended;
+      });
+      _narrator.finished(ended);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _ending = false);
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
+
+  Future<bool> _confirmEnd() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -390,37 +715,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    setState(() => _ending = true);
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      // A repetition on its way to the server is let through first, so the
-      // summary counts it.
-      _retry?.cancel();
-      _send();
-      await _sending;
-      if (!mounted) return;
-      await _savePainBefore();
-      if (!mounted) return;
-      final ended = await ref
-          .read(patientRepositoryProvider)
-          .endSession(session.id);
-      _clock?.cancel();
-      _retry?.cancel();
-      // The camera is not needed for the summary, so it goes off now rather
-      // than when the screen closes.
-      unawaited(_frames?.cancel());
-      unawaited(_source.stop());
-      if (!mounted) return;
-      setState(() {
-        _ending = false;
-        _finished = ended;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() => _ending = false);
-      messenger.showSnackBar(SnackBar(content: Text(error.message)));
-    }
+    return confirmed == true;
   }
 
   static String _minutes(Duration time) {
@@ -499,90 +794,148 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final finished = _finished != null;
     final live = _session != null && !finished;
     final onLeave = _ending ? null : (live ? _end : _leave);
+    final bar = Row(
+      children: [
+        live
+            ? OutlinedButton.icon(
+                key: const Key('session-back'),
+                // Once a session is running, leaving means ending it.
+                onPressed: onLeave,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  foregroundColor: const Color(0xFFFF8A80),
+                  side: const BorderSide(color: Color(0xFFFF8A80), width: 1.5),
+                ),
+                icon: const Icon(Icons.stop_rounded, size: 18),
+                label: const Text('End'),
+              )
+            : TextButton.icon(
+                key: const Key('session-back'),
+                onPressed: onLeave,
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text('My plan'),
+              ),
+        SizedBox(width: narrow ? 8 : 16),
+        Expanded(
+          child: requirements == null || finished
+              ? const SizedBox.shrink()
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      requirements.exercise.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.headingMedium.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '${requirements.sets} sets × ${requirements.reps} reps  ·  '
+                      '${requirements.restSeconds == 0 ? 'no rest' : '${requirements.restSeconds}s rest'}  ·  '
+                      '${requirements.difficulty.label}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.bodyMedium.copyWith(
+                        color: Colors.white.withValues(alpha: 0.6),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        if (!finished && ref.watch(voiceCoachProvider).supported) ...[
+          const SizedBox(width: 4),
+          IconButton(
+            key: const Key('voice-toggle'),
+            onPressed: _toggleVoice,
+            color: Colors.white,
+            tooltip: ref.watch(voiceMutedProvider)
+                ? 'Turn the spoken coach on'
+                : 'Turn the spoken coach off',
+            icon: Icon(
+              ref.watch(voiceMutedProvider)
+                  ? Icons.volume_off_rounded
+                  : Icons.volume_up_rounded,
+            ),
+          ),
+        ],
+        if (!narrow) ...[
+          const SizedBox(width: 12),
+          _statusPill(live: live, finished: finished),
+        ],
+      ],
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 8 : 28, 10, narrow ? 8 : 28, 6),
-      child: Row(
-        children: [
-          live
-              ? OutlinedButton.icon(
-                  key: const Key('session-back'),
-                  // Once a session is running, leaving means ending it.
-                  onPressed: onLeave,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 42),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    foregroundColor: const Color(0xFFFF8A80),
-                    side: const BorderSide(
-                      color: Color(0xFFFF8A80),
-                      width: 1.5,
-                    ),
-                  ),
-                  icon: const Icon(Icons.stop_rounded, size: 18),
-                  label: const Text('End'),
-                )
-              : TextButton.icon(
-                  key: const Key('session-back'),
-                  onPressed: onLeave,
-                  style: TextButton.styleFrom(foregroundColor: Colors.white),
-                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                  label: const Text('My plan'),
-                ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: requirements == null || finished
-                ? const SizedBox.shrink()
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        requirements.exercise.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTheme.headingMedium.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        '${requirements.sets} sets × ${requirements.reps} reps  ·  '
-                        '${requirements.restSeconds == 0 ? 'no rest' : '${requirements.restSeconds}s rest'}  ·  '
-                        '${requirements.difficulty.label}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTheme.bodyMedium.copyWith(
-                          color: Colors.white.withValues(alpha: 0.6),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
-          const SizedBox(width: 12),
-          if (finished)
-            const Pill.success('Session complete', icon: Icons.check_rounded)
-          else if (live && _pause != null)
-            const Pill(
-              'Session paused',
-              foreground: Colors.white,
-              background: AppColors.severityRed,
-              icon: Icons.pause_rounded,
+      child: narrow
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                bar,
+                const SizedBox(height: 6),
+                _statusPill(live: live, finished: finished),
+              ],
             )
-          else if (live)
-            const Pill(
-              'Session in progress',
-              foreground: AppColors.primaryMint,
-              background: Color(0x2600BFA5),
-              icon: Icons.circle,
-            )
-          else
-            Pill(
-              'Camera check',
-              foreground: Colors.white.withValues(alpha: 0.85),
-              background: Colors.white.withValues(alpha: 0.1),
-              icon: Icons.videocam_outlined,
-            ),
-        ],
-      ),
+          : bar,
+    );
+  }
+
+  /// Where the session stands, beside the title on a wide screen and on a
+  /// line of its own under it on a phone.
+  Widget _statusPill({required bool live, required bool finished}) {
+    if (finished) {
+      return const Pill.success('Session complete', icon: Icons.check_rounded);
+    }
+    if (live && _pause != null) {
+      return const Pill(
+        'Session paused',
+        foreground: Colors.white,
+        background: AppColors.severityRed,
+        icon: Icons.pause_rounded,
+      );
+    }
+    if (live && _resumeIn != null) {
+      return const Pill(
+        'Getting ready',
+        foreground: AppColors.primaryMint,
+        background: Color(0x2600BFA5),
+        icon: Icons.accessibility_new_rounded,
+      );
+    }
+    if (live && _manualPause) {
+      return Pill(
+        'Paused',
+        foreground: Colors.white,
+        background: Colors.white.withValues(alpha: 0.18),
+        icon: Icons.pause_circle_outline_rounded,
+      );
+    }
+    if (live && _restLeft != null) {
+      return const Pill(
+        'Resting',
+        foreground: AppColors.primaryMint,
+        background: Color(0x2600BFA5),
+        icon: Icons.self_improvement_rounded,
+      );
+    }
+    if (live) {
+      return const Pill(
+        'Session in progress',
+        foreground: AppColors.primaryMint,
+        background: Color(0x2600BFA5),
+        icon: Icons.circle,
+      );
+    }
+    return Pill(
+      'Camera check',
+      foreground: Colors.white.withValues(alpha: 0.85),
+      background: Colors.white.withValues(alpha: 0.1),
+      icon: Icons.videocam_outlined,
     );
   }
 
@@ -689,24 +1042,57 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                       ),
                       Align(
                         alignment: const Alignment(0, 0.9),
-                        child: Row(
+                        child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                                color: Colors.white,
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Text(
+                                  'Starting your camera…',
+                                  style: AppTheme.bodyLarge.copyWith(
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 12),
-                            Text(
-                              'Starting your camera…',
-                              style: AppTheme.bodyLarge.copyWith(
-                                color: Colors.white,
+                            if (_cameraSlow) ...[
+                              const SizedBox(height: 10),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                ),
+                                child: Text(
+                                  'This is taking longer than usual. The '
+                                  'movement tracker is still loading; a slow '
+                                  'connection can cause this.',
+                                  key: const Key('camera-slow'),
+                                  textAlign: TextAlign.center,
+                                  style: AppTheme.bodyMedium.copyWith(
+                                    color: Colors.white.withValues(alpha: 0.8),
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(height: 8),
+                              OutlinedButton(
+                                key: const Key('camera-slow-retry'),
+                                onPressed: _restartCamera,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(color: Colors.white),
+                                ),
+                                child: const Text('Try again'),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -751,7 +1137,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                         left: 14,
                         top: 14,
                         right: 14,
-                        child: Row(
+                        // Side by side when they fit, else one under the other.
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             if (live) ...[
                               _HudChip(
@@ -798,7 +1188,6 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                                   ],
                                 ),
                               ),
-                            const Spacer(),
                             _HudChip(
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -1015,6 +1404,20 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     return _Panel(
       handle: stacked,
       children: [
+        if (_manualPause) ...[
+          _ManualPauseCard(
+            key: const Key('manual-pause'),
+            onResume: _resumeManually,
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (_resumeIn != null) ...[
+          _ResumeCard(
+            key: const Key('resume-countdown'),
+            secondsLeft: _resumeIn!,
+          ),
+          const SizedBox(height: 16),
+        ],
         if (counting) ...[
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -1094,18 +1497,35 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               tone: BannerTone.success,
               icon: Icons.emoji_events_outlined,
               message:
-                  'You have done every set. End the session when you are ready.',
+                  'You have done every set. Finish the session to see your '
+                  'summary.',
             )
-          else if (stored != null)
-            _feedback(requirements, stored)
-          else
-            const InlineBanner(
-              key: Key('rep-feedback'),
-              tone: BannerTone.info,
-              icon: Icons.accessibility_new_rounded,
-              message:
-                  'Start when you are ready. Each repetition is counted for you.',
-            ),
+          else ...[
+            // The last repetition's feedback stays in view during the rest,
+            // so a correction can still be read before the next set.
+            if (stored != null)
+              _feedback(requirements, stored)
+            else if (_restLeft == null)
+              const InlineBanner(
+                key: Key('rep-feedback'),
+                tone: BannerTone.info,
+                icon: Icons.accessibility_new_rounded,
+                message:
+                    'Start when you are ready. Each repetition is counted '
+                    'for you.',
+              ),
+            if (_restLeft != null) ...[
+              if (stored != null) const SizedBox(height: 12),
+              _RestCard(
+                key: const Key('rest'),
+                secondsLeft: _restLeft!,
+                totalSeconds: requirements.restSeconds,
+                nextSet: engine.currentSet,
+                sets: requirements.sets,
+                onSkip: _endRest,
+              ),
+            ],
+          ],
         ] else ...[
           Text('Follow the guide', style: AppTheme.headingLarge),
           const SizedBox(height: 4),
@@ -1122,9 +1542,21 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               ? Icons.check_circle_outline_rounded
               : Icons.accessibility_new_rounded,
           message: inView
-              ? 'Tracking your movement.'
+              ? (_frame?.modeLevel ?? 0) > 0
+                    ? 'Tracking your movement, in reduced detail so this '
+                          'device keeps up.'
+                    : 'Tracking your movement.'
               : reading?.guidance ?? 'Step back into view.',
         ),
+        if (_slowNotice != null) ...[
+          const SizedBox(height: 12),
+          InlineBanner(
+            key: const Key('tracking-slow'),
+            tone: BannerTone.warning,
+            icon: Icons.speed_rounded,
+            message: _slowNotice!,
+          ),
+        ],
         if (_saveProblem != null) ...[
           const SizedBox(height: 12),
           InlineBanner(
@@ -1192,12 +1624,23 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           ),
         ],
         const SizedBox(height: 20),
+        if (!done && !_manualPause && _resumeIn == null) ...[
+          SecondaryButton(
+            key: const Key('pause-session'),
+            label: 'Pause',
+            icon: Icons.pause_rounded,
+            onPressed: _ending ? null : _pauseManually,
+            expand: true,
+          ),
+          const SizedBox(height: 10),
+        ],
         BusyButton(
           key: const Key('end-session'),
-          label: 'End Session',
-          icon: Icons.flag_rounded,
+          // Every set done: finishing is the next step, not an early stop.
+          label: done ? 'Finish Session' : 'End Session',
+          icon: done ? Icons.check_rounded : Icons.flag_rounded,
           busy: _ending,
-          onPressed: _end,
+          onPressed: done ? () => _end(confirm: false) : _end,
         ),
       ],
     );
@@ -1427,17 +1870,22 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         ? requirements.sets
         : engine.currentSet - 1;
     final history = ref.watch(patientSessionsProvider).valueOrNull;
+    // Only sessions scored the same way as this one: a score from another
+    // model or reference says nothing about progress against this one.
     final trend = <int>[
       for (final past in (history ?? const <SessionBrief>[]).reversed)
         if (past.exercise.id == requirements.exercise.id &&
             past.id != ended.id &&
-            past.formScore != null)
+            past.formScore != null &&
+            past.scoredBy == summary?.scoredBy)
           past.formScore!,
     ];
     final points = [
       ...trend.length > 4 ? trend.sublist(trend.length - 4) : trend,
-      if (trend.isEmpty && summary?.previous?.formScore != null)
-        summary!.previous!.formScore!,
+      if (trend.isEmpty &&
+          summary?.previous?.formScore != null &&
+          summary!.previous!.comparable)
+        summary.previous!.formScore!,
       ?score,
     ];
 
@@ -1664,6 +2112,19 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                           ],
                         ),
                       ),
+                      if (totals.repetitions > 0) ...[
+                        const SizedBox(height: 14),
+                        PhysioCard(
+                          child: WhatToImprove(
+                            key: const Key('summary-improve'),
+                            improvements: whatToImprove([
+                              for (final stored in _stored.values)
+                                stored.feedback,
+                            ]),
+                            repetitions: totals.repetitions,
+                          ),
+                        ),
+                      ],
                       if (points.length >= 2) ...[
                         const SizedBox(height: 14),
                         PhysioCard(
@@ -1687,7 +2148,32 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                         ),
                       ],
                     ],
+                    if (ended.slowTrackingRepetitions > 0) ...[
+                      const SizedBox(height: 14),
+                      InlineBanner(
+                        key: const Key('summary-slow-tracking'),
+                        tone: BannerTone.warning,
+                        icon: Icons.speed_rounded,
+                        message:
+                            '${ended.slowTrackingRepetitions} '
+                            '${ended.slowTrackingRepetitions == 1 ? 'repetition was' : 'repetitions were'} '
+                            'not scored because your device could not follow you '
+                            'closely enough. The score covers the rest.',
+                      ),
+                    ],
                     const SizedBox(height: 14),
+                    // What was said before starting, or that nothing was
+                    // (SCRUM-389).
+                    Text(
+                      _painBefore == null
+                          ? 'Pain before you started: not answered.'
+                          : 'Pain before you started: $_painBefore out of 10.',
+                      key: const Key('summary-pain-before'),
+                      style: text.bodyMedium?.copyWith(
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     PainAfterCard(sessionId: ended.id),
                     const SizedBox(height: 22),
                     PrimaryButton(
@@ -1962,57 +2448,68 @@ class _PauseVeil extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Pulse(
-                        child: Container(
-                          width: 80,
-                          height: 80,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AppColors.severityRed.withValues(
-                              alpha: 0.12,
-                            ),
-                            border: Border.all(
-                              color: AppColors.severityRed,
-                              width: 3,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppColors.severityRed.withValues(
-                                  alpha: 0.5,
+                  // Scrolls rather than spilling over when the camera
+                  // area is short, as on a phone.
+                  child: LayoutBuilder(
+                    builder: (context, box) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: box.maxHeight),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Pulse(
+                              child: Container(
+                                width: 80,
+                                height: 80,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: AppColors.severityRed.withValues(
+                                    alpha: 0.12,
+                                  ),
+                                  border: Border.all(
+                                    color: AppColors.severityRed,
+                                    width: 3,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: AppColors.severityRed.withValues(
+                                        alpha: 0.5,
+                                      ),
+                                      blurRadius: 30,
+                                    ),
+                                  ],
                                 ),
-                                blurRadius: 30,
+                                child: const Icon(
+                                  Icons.warning_rounded,
+                                  color: Color(0xFFFF5252),
+                                  size: 40,
+                                ),
                               ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.warning_rounded,
-                            color: Color(0xFFFF5252),
-                            size: 40,
-                          ),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Movement stopped',
+                              style: AppTheme.headingLarge.copyWith(
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                              ),
+                              child: Text(
+                                'Return to your starting position and read the guidance.',
+                                textAlign: TextAlign.center,
+                                style: AppTheme.bodyMedium.copyWith(
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Movement stopped',
-                        style: AppTheme.headingLarge.copyWith(
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Text(
-                          'Return to your starting position and read the guidance.',
-                          textAlign: TextAlign.center,
-                          style: AppTheme.bodyMedium.copyWith(
-                            color: Colors.white70,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 Expanded(
@@ -2207,10 +2704,12 @@ class _AmberFeedback extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          'FORM CORRECTION',
-                          style: AppTheme.labelBold.copyWith(
-                            color: AppColors.severityAmber,
+                        Flexible(
+                          child: Text(
+                            'FORM CORRECTION',
+                            style: AppTheme.labelBold.copyWith(
+                              color: AppColors.severityAmber,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
@@ -2368,11 +2867,13 @@ class _CompareBox extends StatelessWidget {
               children: [
                 Icon(icon, size: 14, color: Colors.white),
                 const SizedBox(width: 4),
-                Text(
-                  label,
-                  style: AppTheme.labelBold.copyWith(
-                    color: Colors.white,
-                    letterSpacing: 0.4,
+                Flexible(
+                  child: Text(
+                    label,
+                    style: AppTheme.labelBold.copyWith(
+                      color: Colors.white,
+                      letterSpacing: 0.4,
+                    ),
                   ),
                 ),
               ],
@@ -2463,6 +2964,246 @@ class _Understood extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// After a safety pause: a countdown while the patient gets back into
+/// position, then a prompt to step into view if they are not (SCRUM-245).
+class _ResumeCard extends StatelessWidget {
+  const _ResumeCard({super.key, required this.secondsLeft});
+
+  /// 3, 2, 1; 0 once the countdown is over and the patient is not in view.
+  final int secondsLeft;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final waiting = secondsLeft == 0;
+    return Container(
+      padding: const EdgeInsets.all(AppTheme.paddingM),
+      decoration: BoxDecoration(
+        color: AppColors.primaryMint.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        border: Border.all(
+          color: AppColors.primaryMint.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 56,
+            child: waiting
+                ? const Icon(
+                    Icons.accessibility_new_rounded,
+                    size: 40,
+                    color: AppColors.primary,
+                  )
+                : Text(
+                    '$secondsLeft',
+                    key: const Key('resume-seconds'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 44,
+                      height: 1,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    waiting ? 'Step into view' : 'Get back into position',
+                    style: AppTheme.headingSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    waiting
+                        ? 'Counting starts again as soon as the camera can '
+                              'see you.'
+                        : 'Stand in your starting position. Counting starts '
+                              'again when the countdown ends.',
+                    style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shown while the patient has paused the session themselves (SCRUM-204):
+/// what a pause means, and the way to carry on.
+class _ManualPauseCard extends StatelessWidget {
+  const _ManualPauseCard({super.key, required this.onResume});
+
+  final VoidCallback onResume;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.all(AppTheme.paddingM),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        border: Border.all(color: AppColors.navy.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.pause_circle_outline_rounded,
+                color: AppColors.navy,
+                size: 28,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text('Session paused', style: AppTheme.headingMedium),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'The timer has stopped and no movement is counted. Take your '
+            'time. When you resume, start again from your starting position.',
+            style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 14),
+          PrimaryButton(
+            buttonKey: const Key('resume-session'),
+            label: 'Resume',
+            trailingIcon: Icons.play_arrow_rounded,
+            onPressed: onResume,
+            expand: true,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The rest between two sets: a countdown the patient can read from across
+/// the room, how far it has gone, and a way to skip it (SCRUM-173).
+class _RestCard extends StatelessWidget {
+  const _RestCard({
+    super.key,
+    required this.secondsLeft,
+    required this.totalSeconds,
+    required this.nextSet,
+    required this.sets,
+    required this.onSkip,
+  });
+
+  final int secondsLeft;
+  final int totalSeconds;
+
+  /// The set that starts when the rest ends, from 1.
+  final int nextSet;
+  final int sets;
+  final VoidCallback onSkip;
+
+  static String _clock(int seconds) =>
+      '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final progress = totalSeconds <= 0
+        ? 0.0
+        : (secondsLeft / totalSeconds).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.all(AppTheme.paddingM),
+      decoration: BoxDecoration(
+        color: AppColors.primaryMint.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        border: Border.all(
+          color: AppColors.primaryMint.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.self_improvement_rounded,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                // Announced once when the rest starts, not every second.
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    'Rest before set $nextSet of $sets',
+                    style: AppTheme.labelBold.copyWith(
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+              ),
+              Semantics(
+                label: 'Rest time left: $secondsLeft seconds',
+                excludeSemantics: true,
+                child: Text(
+                  _clock(secondsLeft),
+                  key: const Key('rest-countdown'),
+                  style: const TextStyle(
+                    fontSize: 36,
+                    height: 1,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // The countdown above already says how long is left.
+          ExcludeSemantics(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(100),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 6,
+                color: AppColors.primaryMint,
+                backgroundColor: AppColors.primaryMint.withValues(alpha: 0.15),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Relax and breathe. Repetitions are not counted while you rest. '
+            'Set $nextSet starts when the timer ends.',
+            style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 12),
+          SecondaryButton(
+            key: const Key('skip-rest'),
+            label: 'Skip rest',
+            icon: Icons.skip_next_rounded,
+            onPressed: onSkip,
+            expand: true,
+          ),
+        ],
       ),
     );
   }

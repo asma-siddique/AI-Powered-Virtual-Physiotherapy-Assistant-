@@ -176,10 +176,15 @@ void main() {
     await tapKey(tester, 'add-user');
     await fill(tester, 'new-user-name', 'Dr. Ayesha Khan');
     await fill(tester, 'new-user-identifier', 'ayesha@clinic.test');
+    // A physiotherapist needs the registration the admin has checked.
+    await tapKey(tester, 'dialog-submit');
+    expect(find.text('Enter your registration number.'), findsOneWidget);
+    expect(users.calls, isEmpty);
+    await fill(tester, 'new-user-licence', 'AHPC-555');
     await tapKey(tester, 'dialog-submit');
 
     expect(users.calls, [
-      'create Dr. Ayesha Khan ayesha@clinic.test physiotherapist null',
+      'create Dr. Ayesha Khan ayesha@clinic.test physiotherapist null AHPC-555',
     ]);
     expect(find.text('Account created'), findsOneWidget);
     expect(find.text('Temp-4821-Kite'), findsOneWidget);
@@ -265,6 +270,7 @@ void main() {
     await tapKey(tester, 'add-user');
     await fill(tester, 'new-user-name', 'Second Sarah');
     await fill(tester, 'new-user-identifier', 'sarah@example.test');
+    await fill(tester, 'new-user-licence', 'AHPC-556');
     await tapKey(tester, 'dialog-submit');
 
     expect(find.byKey(const Key('dialog-error')), findsOneWidget);

@@ -3,11 +3,16 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app import pose
 from app.exercise_schemas import ExerciseBrief, SeverityCheck
 from app.schemas import PersonRef
+
+# What a patient's device sends during a session is measurements only (US 8.2,
+# SCRUM-303). A field the API does not know, such as a picture, is refused
+# rather than silently dropped, so nothing can ever be sent "just in case".
+MEASUREMENTS_ONLY = ConfigDict(extra="forbid")
 
 # Longest session the app will describe a repetition in: six hours.
 MAX_SESSION_MS = 6 * 60 * 60 * 1000
@@ -27,11 +32,25 @@ class PrecheckRequirements(BaseModel):
     min_visibility: float
     min_brightness: float
     hold_ms: int
+    # "front" or "side": which way to face the camera, judged by the width of
+    # the shoulders against the height of the trunk. From the side a joint
+    # needs only its near side in view.
+    camera_view: str = "front"
+    front_min_ratio: float
+    side_max_ratio: float
+    # The trunk's least length as a share of the picture's height, and how far
+    # the middle of the hips may be from the middle of the picture.
+    min_trunk_size: float = 0.0
+    max_centre_offset: float = 1.0
+    # Below this many frames a second, repetitions are not judged.
+    min_frame_rate: float = 0.0
 
 
 class PrecheckEvidence(BaseModel):
     """What the app measured while the setup held steady. The server judges it
     against the same thresholds; there is no "passed" flag to send."""
+
+    model_config = MEASUREMENTS_ONLY
 
     # Average brightness of the picture, 0 (black) to 1 (white).
     brightness: float = Field(ge=0, le=1)
@@ -39,6 +58,15 @@ class PrecheckEvidence(BaseModel):
     visibility: dict[str, float] = Field(max_length=len(pose.LANDMARKS))
     # How long the setup stayed good, in milliseconds.
     held_ms: int = Field(ge=0, le=600_000)
+    # Shoulder width against trunk height during the hold: the least seen
+    # when the exercise faces the camera, the most seen when it is side-on.
+    shoulder_ratio: float | None = Field(default=None, ge=0, le=10)
+    # The shortest the trunk (shoulders to hips) was during the hold, as a
+    # share of the picture's height: how close the patient stands.
+    trunk_size: float | None = Field(default=None, ge=0, le=5)
+    # The furthest the middle of the hips was from the middle of the picture
+    # during the hold, as a share of its width.
+    centre_offset: float | None = Field(default=None, ge=0, le=1)
 
     @field_validator("visibility")
     @classmethod
@@ -52,6 +80,8 @@ class PrecheckEvidence(BaseModel):
 
 
 class SessionStart(BaseModel):
+    model_config = MEASUREMENTS_ONLY
+
     plan_exercise_id: uuid.UUID
     precheck: PrecheckEvidence
 
@@ -84,9 +114,27 @@ class SessionTotals(BaseModel):
     red: int = 0
 
 
+# The most frames of one repetition the server reads: half a minute of video.
+MAX_SERIES_FRAMES = 900
+
+
+class SeriesSpec(BaseModel):
+    """What the session needs measured in every frame of a repetition: for
+    its classifier (US 4.1), for judging it against the patient's reference,
+    or to keep the first repetitions so a reference can be made from them."""
+
+    joints: list[str]
+    checks: list[str]
+    # The order of one frame's values: both sides of each joint, then each check.
+    channels: list[str]
+    max_frames: int
+
+
 class RepetitionIn(BaseModel):
     """One repetition the app counted. It carries measurements only: the
     server decides how serious they are."""
+
+    model_config = MEASUREMENTS_ONLY
 
     # Made by the app once per repetition, so a retry stores nothing new.
     client_key: uuid.UUID
@@ -98,6 +146,25 @@ class RepetitionIn(BaseModel):
     # Check key -> worst value seen during the repetition, in the check's own
     # unit; null when the body parts it needs were not clearly in view.
     measures: dict[str, float | None] = Field(max_length=20)
+    # Only when the session asks for it (its `series`): what was measured in
+    # each frame of the repetition, one value per channel, null where it could
+    # not be measured. Read by the session's scorer; only the first
+    # repetitions of a session keep them, resampled (app.personal).
+    frames: list[list[float | None]] | None = Field(default=None, min_length=2, max_length=MAX_SERIES_FRAMES)
+    # Frames a second the camera was tracked at during this repetition. Below
+    # the minimum the repetition is not judged (SCRUM-345).
+    frame_rate: float | None = Field(default=None, ge=0, le=1000)
+
+    @field_validator("frames")
+    @classmethod
+    def _usable_frames(cls, value: list[list[float | None]] | None) -> list[list[float | None]] | None:
+        for frame in value or []:
+            if len(frame) > 40:
+                raise ValueError("A frame has more values than any model reads.")
+            for measured in frame:
+                if measured is not None and (not math.isfinite(measured) or abs(measured) > 10_000):
+                    raise ValueError("A frame holds a value that is not a usable number.")
+        return value
 
     @field_validator("measures")
     @classmethod
@@ -128,6 +195,77 @@ class RepetitionOut(BaseModel):
     # active | paused
     session_status: str
     pause: PauseOut | None
+    # What the session's classifier made of it: true for "done correctly".
+    # None when no classifier judged this repetition.
+    judged_correct: bool | None = None
+
+
+class ReviewItem(BaseModel):
+    """What a check that is not validated yet would have said (app.severity
+    .review). Shown to physiotherapists only: it never reaches the patient."""
+
+    check: str
+    label: str
+    # info | amber | red
+    would_be: str
+    value: float
+    unit: str = "degrees"
+
+
+class RepetitionLabelIn(BaseModel):
+    """A physiotherapist's own judgment of a repetition they watched."""
+
+    correct: bool
+    # The tier they would give it; None when they would rather not say.
+    tier: Literal["ok", "info", "amber", "red"] | None = None
+    # The checks they saw go wrong, by key.
+    wrong_checks: list[str] = Field(default=[], max_length=8)
+    note: str | None = Field(default=None, max_length=300)
+
+
+class RepetitionLabelOut(BaseModel):
+    correct: bool
+    tier: str | None
+    wrong_checks: list[str]
+    note: str | None
+    labelled_by: PersonRef
+    updated_at: datetime
+
+
+class FeedbackLatency(BaseModel):
+    """How quickly feedback appeared on the patient's screen after the
+    movement ended, as the app measured it (US 3.4: within 300 ms)."""
+
+    count: int
+    median_ms: int
+    p95_ms: int
+    max_ms: int
+    # The share of repetitions whose feedback appeared within the target.
+    within_target: float
+    target_ms: int
+
+
+class SessionEndIn(BaseModel):
+    """What the app measured during the session that only it can: how many
+    milliseconds each repetition's feedback took to appear."""
+
+    feedback_ms: list[int] = Field(default=[], max_length=500)
+
+    @field_validator("feedback_ms")
+    @classmethod
+    def _plausible(cls, value: list[int]) -> list[int]:
+        if any(not 0 <= ms <= 60_000 for ms in value):
+            raise ValueError("Each time must be between 0 and 60000 milliseconds.")
+        return value
+
+
+class ValidationSummary(BaseModel):
+    """How much of the app's own validation data there is so far."""
+
+    labelled_repetitions: int
+    labelled_patients: int
+    timed_sessions: int
+    feedback: FeedbackLatency | None
 
 
 class Acknowledge(BaseModel):
@@ -142,6 +280,11 @@ class PreviousSession(BaseModel):
     repetitions: int
     # None when that session had nothing to score.
     form_score: int | None
+    # What produced its score.
+    scoring_version: str | None = None
+    # Whether its score can be compared with this one: only when both were
+    # produced the same way (same model, same reference).
+    comparable: bool = True
 
 
 class SessionSummary(BaseModel):
@@ -154,11 +297,17 @@ class SessionSummary(BaseModel):
     form_score: int | None
     # How many repetitions the score is based on.
     scored_repetitions: int
-    # Which rule or model produced the score.
+    # Which rule or model produced the score, and the patient's reference it
+    # was judged against, if any.
     scoring_version: str | None
+    reference_id: uuid.UUID | None = None
     previous: PreviousSession | None
-    # This score minus the previous one; None when either is missing.
+    # This score minus the previous one; None when either is missing or the
+    # two were scored differently (a different model or reference): such a
+    # difference would say more about the scorer than about the patient.
     score_change: int | None
+    # Why the two are not compared, when they are not.
+    comparison_note: str | None = None
 
 
 class SessionBrief(BaseModel):
@@ -178,6 +327,10 @@ class SessionBrief(BaseModel):
     totals: SessionTotals
     form_score: int | None
     scoring_version: str | None
+    # Judged against the patient's own reference (reference_id) rather than
+    # by the model that scores everyone else.
+    judged_against_reference: bool = False
+    reference_id: uuid.UUID | None = None
     # red | low_score; empty when the session was not flagged.
     flag_reasons: list[str]
     reviewed_at: datetime | None
@@ -185,11 +338,15 @@ class SessionBrief(BaseModel):
     pain_before: int | None = None
     pain_after: int | None = None
     has_notes: bool = False
+    # Repetitions not judged because the camera was tracked too slowly.
+    slow_tracking_repetitions: int = 0
 
 
 class PainIn(BaseModel):
     """An optional pain rating around a session (US 5.3). Either part may be
     left out; nothing here is ever required to start or end a session."""
+
+    model_config = MEASUREMENTS_ONLY
 
     # before | after
     moment: Literal["before", "after"]
@@ -205,6 +362,7 @@ class ClinicianNoteIn(BaseModel):
 
 
 class RepetitionDetail(BaseModel):
+    id: uuid.UUID
     set_number: int
     rep_number: int
     started_ms: int
@@ -212,6 +370,24 @@ class RepetitionDetail(BaseModel):
     tier: str
     feedback: list[FeedbackItem]
     unmeasured: list[str]
+    # Its joint angles were kept, so it can be made part of the patient's
+    # reference for this exercise.
+    can_be_reference: bool = False
+    # It is part of the patient's current reference for this exercise.
+    in_reference: bool = False
+    # How far it was from the reference it was judged against, in degrees.
+    reference_distance: float | None = None
+    # Whether the session's scorer judged it done correctly; None when none did.
+    judged_correct: bool | None = None
+    # What the session's classifier made of it, whatever scored the session:
+    # beside a reference, a second opinion. None when no classifier judged it.
+    classifier_probability: float | None = None
+    classifier_correct: bool | None = None
+    # What the checks that are not validated yet would have said. For
+    # physiotherapists only: empty for the patient.
+    review: list[ReviewItem] = []
+    # A physiotherapist's own label of it. For physiotherapists only.
+    label: RepetitionLabelOut | None = None
 
 
 class SessionDetail(SessionBrief):
@@ -222,6 +398,13 @@ class SessionDetail(SessionBrief):
     checks: list[SeverityCheck]
     scored_repetitions: int | None
     repetitions: list[RepetitionDetail]
+    # The exercise can be judged against a patient's own reference.
+    reference_supported: bool = False
+    # The production classifier when the session started, which judged every
+    # repetition beside whatever scored the session.
+    classifier_version: str | None = None
+    # How quickly feedback appeared, when the app measured it.
+    feedback_latency: FeedbackLatency | None = None
     patient_note: str | None = None
     clinician_note: str | None = None
     clinician_note_at: datetime | None = None
@@ -258,5 +441,43 @@ class SessionOut(BaseModel):
     checks: list[SeverityCheck]
     totals: SessionTotals
     pause: PauseOut | None
+    # Set while a classifier is to score this session: send these with every
+    # repetition. None when the rule scores it.
+    series: SeriesSpec | None = None
     # Set once the session has ended.
     summary: SessionSummary | None = None
+    # Repetitions not judged because the camera was tracked too slowly.
+    slow_tracking_repetitions: int = 0
+
+
+class ReferenceIn(BaseModel):
+    """Two repetitions of one exercise the physiotherapist saw done correctly."""
+
+    repetition_ids: list[uuid.UUID] = Field(min_length=2, max_length=2)
+
+    @field_validator("repetition_ids")
+    @classmethod
+    def _different(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("choose two different repetitions")
+        return value
+
+
+class ReferenceRepetition(BaseModel):
+    id: uuid.UUID
+    session_id: uuid.UUID
+    session_started_at: datetime
+    set_number: int
+    rep_number: int
+
+
+class ReferenceOut(BaseModel):
+    """A patient's current reference for one exercise."""
+
+    id: uuid.UUID
+    exercise: ExerciseBrief
+    repetitions: list[ReferenceRepetition]
+    created_at: datetime
+    created_by: PersonRef
+    # How many sessions have been judged against it so far.
+    sessions_judged: int

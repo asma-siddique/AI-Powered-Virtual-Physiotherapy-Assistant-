@@ -5,6 +5,7 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/widgets.dart';
 
 import 'pose_models.dart';
+import 'pose_modes.dart';
 import 'pose_source.dart';
 
 /// web/pose_bridge.js: the camera and MediaPipe Pose Landmarker.
@@ -17,6 +18,11 @@ extension type _PoseBridge._(JSObject _) implements JSObject {
   external JSNumber aspect();
   external JSObject element();
   external void onFrame(JSFunction? callback);
+  external void setMode(
+    JSNumber level,
+    JSNumber detectWidth,
+    JSNumber minGapMs,
+  );
   external void stop();
 }
 
@@ -29,6 +35,10 @@ class _WebPoseSource implements PoseSource {
   final _frames = StreamController<PoseFrame>.broadcast();
   double _aspect = 4 / 3;
   bool _stopped = false;
+
+  /// Steps the tracker down on a slow device and back up when it can
+  /// (SCRUM-344). A new one for every start.
+  var _modes = PoseModeController();
 
   @override
   double get aspectRatio => _aspect;
@@ -73,9 +83,20 @@ class _WebPoseSource implements PoseSource {
       );
       _viewRegistered = true;
     }
+    _modes = PoseModeController();
     bridge.onFrame(
       ((JSFloat32Array data) {
-        if (!_frames.isClosed) _frames.add(PoseFrame.fromPacked(data.toDart));
+        if (_frames.isClosed) return;
+        final frame = PoseFrame.fromPacked(data.toDart);
+        final changed = _modes.add(frame);
+        if (changed != null) {
+          bridge.setMode(
+            changed.level.toJS,
+            changed.detectWidth.toJS,
+            changed.minGapMs.toJS,
+          );
+        }
+        _frames.add(frame);
       }).toJS,
     );
   }

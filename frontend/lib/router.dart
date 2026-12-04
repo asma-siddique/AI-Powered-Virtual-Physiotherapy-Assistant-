@@ -5,12 +5,16 @@ import 'package:go_router/go_router.dart';
 import 'features/account/security_page.dart';
 import 'features/account/set_password_screen.dart';
 import 'features/admin/admin_pages.dart';
+import 'features/admin/applications_page.dart';
 import 'features/admin/exercise_form_page.dart';
 import 'features/admin/exercise_library_page.dart';
+import 'features/admin/scoring_models_page.dart';
 import 'features/admin/users_page.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/auth_models.dart';
 import 'features/auth/ui/choose_role_screen.dart';
+import 'features/auth/ui/apply_screen.dart';
+import 'features/auth/ui/awaiting_approval_screen.dart';
 import 'features/auth/ui/register_screen.dart';
 import 'features/auth/ui/sign_in_screen.dart';
 import 'features/auth/ui/welcome_screen.dart';
@@ -19,9 +23,14 @@ import 'features/consent/help_page.dart';
 import 'features/patient/exercise_plan_page.dart';
 import 'features/patient/patient_home_page.dart';
 import 'features/physio/flagged_sessions_page.dart';
+import 'features/admin/data_stores_page.dart';
+import 'features/chat/chat_pages.dart';
+import 'features/feedback/feedback_pages.dart';
+import 'features/physio/patient_detail_page.dart';
 import 'features/physio/plan_builder_page.dart';
 import 'features/progress/progress_pages.dart';
-import 'features/session/session_screen.dart';
+import 'features/notifications/notification_settings_page.dart';
+import 'features/session/session_tips.dart';
 import 'features/physio/physio_pages.dart';
 import 'features/shell/page_widgets.dart';
 import 'features/shell/role_shell.dart';
@@ -32,9 +41,13 @@ const advisoryPath = '/patient/advisory';
 /// Where someone holding a temporary password chooses their own.
 const setPasswordPath = '/set-password';
 
+/// Where a physiotherapist waits while an admin checks their registration.
+const awaitingApprovalPath = '/awaiting-approval';
+
 bool _isPublic(String location) =>
     location == '/' ||
     location == '/register' ||
+    location == '/apply' ||
     location == '/sign-in' ||
     location.startsWith('/sign-in/');
 
@@ -65,6 +78,11 @@ String? redirectFor(AuthState auth, String location) {
     return location == advisoryPath ? null : advisoryPath;
   }
   if (location == advisoryPath) return home;
+  if (auth.user.awaitingApproval) {
+    // Nothing else opens until an admin has approved the registration.
+    return location == awaitingApprovalPath ? null : awaitingApprovalPath;
+  }
+  if (location == awaitingApprovalPath) return home;
   final insideOwnArea = location == home || location.startsWith('$home/');
   return insideOwnArea ? null : home;
 }
@@ -91,9 +109,6 @@ final routerProvider = Provider<GoRouter>((ref) {
     path: path,
     pageBuilder: (context, state) => shellPage(state, child),
   );
-
-  GoRoute soon(String path, String title, String description) =>
-      page(path, ComingSoonPage(title: title, description: description));
 
   return GoRouter(
     initialLocation: '/',
@@ -122,10 +137,15 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/register',
         builder: (context, state) => const RegisterScreen(),
       ),
+      GoRoute(path: '/apply', builder: (context, state) => const ApplyScreen()),
       // Outside the shells on purpose: no sidebar, nowhere else to go.
       GoRoute(
         path: setPasswordPath,
         builder: (context, state) => const SetPasswordScreen(),
+      ),
+      GoRoute(
+        path: awaitingApprovalPath,
+        builder: (context, state) => const AwaitingApprovalScreen(),
       ),
       GoRoute(
         path: advisoryPath,
@@ -134,26 +154,34 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Full screen: during a session nothing else competes for attention.
       GoRoute(
         path: '/patient/session/:itemId',
+        // The first-session tips come before the camera check (SCRUM-175).
         builder: (context, state) =>
-            SessionScreen(itemId: state.pathParameters['itemId']!),
+            SessionEntry(itemId: state.pathParameters['itemId']!),
       ),
       area(UserRole.patient, [
         page('/patient', const PatientHomePage()),
-        page('/patient/plan', const ExercisePlanPage()),
+        GoRoute(
+          path: '/patient/plan',
+          // ?changed_at=<time> marks the exercise changed then (SCRUM-429).
+          pageBuilder: (context, state) => shellPage(
+            state,
+            ExercisePlanPage(
+              changedAt: DateTime.tryParse(
+                state.uri.queryParameters['changed_at'] ?? '',
+              ),
+            ),
+          ),
+        ),
         page('/patient/history', const SessionHistoryPage()),
         page('/patient/progress', const ProgressPage()),
-        soon(
-          '/patient/chat',
-          'Chat',
-          'You will be able to message your physiotherapist here.',
-        ),
-        soon(
-          '/patient/feedback',
-          'Feedback',
-          'You will be able to share feedback here.',
-        ),
+        page('/patient/chat', const PatientChatPage()),
+        page('/patient/feedback', const PatientFeedbackPage()),
         page('/patient/help', const PatientHelpPage()),
         page('/patient/security', const SecurityPage()),
+        page(
+          '/patient/notification-settings',
+          const NotificationSettingsPage(),
+        ),
       ]),
       area(UserRole.physiotherapist, [
         page('/physio', const PhysioDashboardPage()),
@@ -168,22 +196,32 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
         ),
+        GoRoute(
+          path: '/physio/patients/:id',
+          pageBuilder: (context, state) => shellPage(
+            state,
+            PatientDetailPage(patientId: state.pathParameters['id']!),
+          ),
+        ),
         page('/physio/flagged', const FlaggedSessionsPage()),
-        soon(
-          '/physio/chat',
-          'Chat',
-          'You will be able to message your patients here.',
+        GoRoute(
+          path: '/physio/chat',
+          // ?patient=<id> opens the conversation with that patient.
+          pageBuilder: (context, state) => shellPage(
+            state,
+            PhysioChatPage(
+              initialPatientId: state.uri.queryParameters['patient'],
+            ),
+          ),
         ),
-        soon(
-          '/physio/feedback',
-          'Patient Feedback',
-          'Feedback from your patients will appear here.',
-        ),
+        page('/physio/feedback', const StaffFeedbackPage(admin: false)),
         page('/physio/security', const SecurityPage()),
+        page('/physio/notification-settings', const NotificationSettingsPage()),
       ]),
       area(UserRole.admin, [
         page('/admin', const AdminOverviewPage()),
         page('/admin/users', const AdminUsersPage()),
+        page('/admin/applications', const PhysioApplicationsPage()),
         page('/admin/exercises', const ExerciseLibraryPage()),
         // "new" is listed before ":id" so it is not read as an exercise id.
         page('/admin/exercises/new', const ExerciseFormPage()),
@@ -194,13 +232,12 @@ final routerProvider = Provider<GoRouter>((ref) {
             ExerciseFormPage(exerciseId: state.pathParameters['id']),
           ),
         ),
-        soon(
-          '/admin/feedback',
-          'Patient Feedback',
-          'Feedback from all patients will appear here.',
-        ),
+        page('/admin/models', const ScoringModelsPage()),
+        page('/admin/feedback', const StaffFeedbackPage(admin: true)),
+        page('/admin/data-stores', const DataStoresPage()),
         page('/admin/audit-log', const AdminAuditLogPage()),
         page('/admin/security', const SecurityPage()),
+        page('/admin/notification-settings', const NotificationSettingsPage()),
       ]),
     ],
   );

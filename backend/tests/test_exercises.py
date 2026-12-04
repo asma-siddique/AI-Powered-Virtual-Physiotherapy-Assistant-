@@ -1,10 +1,22 @@
 """US 7.1 exercise templates, 7.2 active exercise control, 2.3 library selection."""
 
+import uuid
+
 import pytest
 from sqlalchemy import select
 
+from app import pose_features
 from app.models import AuditLog, ExerciseTemplate, Role
-from tests.conftest import CHECK, SEEDED_EXERCISES, bearer, sign_in
+from tests.conftest import (
+    CHECK,
+    SEEDED_CHECKS,
+    SEEDED_EXERCISES,
+    SEEDED_TEMPLATES,
+    SEEDED_VIEWS,
+    bearer,
+    sign_in,
+)
+from tests.test_sessions import SESSIONS, Case, good_setup
 
 ADMIN = "/api/v1/admin/exercises"
 PICKER = "/api/v1/physio/exercises"
@@ -36,6 +48,41 @@ def physio(client, make):
 
 def test_migrations_add_the_five_supported_exercises():
     assert SEEDED_EXERCISES == ["Arm Abduction", "Leg Abduction", "Leg Lunge", "Push-ups", "Squats"]
+
+
+def test_squat_knee_valgus_warns_but_never_pauses(client, make, db):
+    """Migration 0020: from the front, a squat turned a little reads as knee
+    valgus that is not there (docs/camera-setup-study.md), so the check keeps
+    its warnings but has no RED level."""
+    squats = next(t for t in SEEDED_TEMPLATES if t["slug"] == "squats")
+    valgus = next(c for c in squats["checks"] if c["key"] == "knee_valgus")
+    assert (valgus["info"], valgus["amber"], valgus["red"]) == (3.0, 5.0, None)
+    # A new version, so sessions judged before keep their own thresholds.
+    assert squats["version"] >= 3
+
+    # Far past the old RED level, a squat repetition is AMBER and goes on.
+    db.add(ExerciseTemplate(**squats))
+    db.commit()
+    case = Case(client, make, exercise="Squats-placeholder")
+    case.plan = case.assign("Real squats", db.get(ExerciseTemplate, squats["id"]))
+    landmarks = dict.fromkeys(case.requirements().json()["required_landmarks"], 0.93)
+    started = case.start(good_setup(visibility=landmarks))
+    assert started.status_code == 201, started.text
+    measures = {c["key"]: 0.0 for c in squats["checks"]} | {"knee_valgus": 25.0}
+    rep = client.post(
+        f"{SESSIONS}/{started.json()['id']}/repetitions",
+        json={
+            "client_key": str(uuid.uuid4()),
+            "set_number": 1,
+            "rep_number": 1,
+            "started_ms": 1000,
+            "ended_ms": 3000,
+            "measures": measures,
+        },
+        headers=case.headers,
+    )
+    assert rep.status_code == 201, rep.text
+    assert (rep.json()["tier"], rep.json()["pause"]) == ("amber", None)
 
 
 def test_admin_creates_a_template_with_its_profile_and_thresholds(client, db, admin):
@@ -71,6 +118,7 @@ def test_a_new_exercise_starts_switched_off_until_an_admin_turns_it_on(client, a
         {"target_joints": []},
         {"target_joints": ["  "]},
         {"movement_pattern": "short"},
+        {"camera_view": "above"},
     ],
 )
 def test_incomplete_or_inconsistent_templates_are_rejected(client, db, admin, overrides):
@@ -81,9 +129,10 @@ def test_incomplete_or_inconsistent_templates_are_rejected(client, db, admin, ov
 
 
 def test_a_check_may_leave_red_empty_so_it_never_pauses_a_session(client, admin):
-    depth = {**CHECK, "key": "depth", "label": "Depth", "red": None}
+    # Never a safety matter, and seen from either side of the camera.
+    bend = {**CHECK, "key": "knee_bend", "label": "Leg straightness", "red": None}
 
-    response = client.post(ADMIN, json=template(checks=[CHECK, depth]), headers=admin)
+    response = client.post(ADMIN, json=template(checks=[CHECK, bend]), headers=admin)
 
     assert response.status_code == 201
     assert [c["red"] for c in response.json()["checks"]] == [15, None]
@@ -112,6 +161,20 @@ def test_editing_thresholds_makes_a_new_version_and_records_the_old_values(clien
     assert entry.detail["version"] == 2
     assert entry.detail["changed"]["checks"]["from"][0]["red"] == 15
     assert entry.detail["changed"]["checks"]["to"][0]["red"] == 12
+
+
+def test_an_exercise_faces_the_camera_unless_the_admin_says_side_on(client, db, make, admin):
+    # A trunk lean is seen from either side, so the exercise can be turned.
+    lean = {**CHECK, "key": "trunk_lean", "label": "Back posture"}
+    created = client.post(ADMIN, json=template(checks=[lean]), headers=admin).json()
+    assert created["camera_view"] == "front"
+
+    response = client.patch(f"{ADMIN}/{created['id']}", json={"camera_view": "side"}, headers=admin)
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["camera_view"], response.json()["version"]) == ("side", 2)
+    entry = db.execute(select(AuditLog).where(AuditLog.action == "exercise_template.updated")).scalar_one()
+    assert entry.detail["changed"]["camera_view"] == {"from": "front", "to": "side"}
 
 
 def test_saving_without_changes_does_not_create_a_version(client, db, make, admin):
@@ -177,3 +240,93 @@ def test_unknown_exercise_is_not_found(client, admin):
 
     assert client.patch(f"{ADMIN}/{missing}", json={"name": "Anything"}, headers=admin).status_code == 404
     assert client.post(f"{ADMIN}/{missing}/deactivate", headers=admin).status_code == 404
+
+
+# --- Review-only checks (migration 0022) ------------------------------------------
+
+
+def test_a_check_an_admin_adds_is_review_only_until_validated(client, admin):
+    created = client.post(ADMIN, json=template(), headers=admin).json()
+
+    assert created["checks"][0]["validated"] is False
+    assert created["checks"][0]["validation_note"] is None
+
+
+def test_a_check_is_only_validated_with_a_note_saying_what_validated_it(client, admin):
+    refused = client.post(ADMIN, json=template(checks=[{**CHECK, "validated": True}]), headers=admin)
+    blank = client.post(
+        ADMIN, json=template(checks=[{**CHECK, "validated": True, "validation_note": "   "}]), headers=admin
+    )
+    note = "Reviewed by Dr. Sarah Malik on 2 Dec 2026 against her own clinical cases."
+    accepted = client.post(
+        ADMIN, json=template(checks=[{**CHECK, "validated": True, "validation_note": note}]), headers=admin
+    )
+
+    assert refused.status_code == blank.status_code == 422
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["checks"][0]["validated"] is True
+    assert accepted.json()["checks"][0]["validation_note"] == note
+
+
+def test_validating_a_check_makes_a_new_version_and_is_audited(client, db, admin):
+    created = client.post(ADMIN, json=template(), headers=admin).json()
+    note = "Reviewed by Dr. Sarah Malik on 2 Dec 2026."
+
+    changed = client.patch(
+        f"{ADMIN}/{created['id']}",
+        json={"checks": [{**CHECK, "validated": True, "validation_note": note}]},
+        headers=admin,
+    )
+
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["version"] == 2
+    entry = (
+        db.execute(select(AuditLog).where(AuditLog.action == "exercise_template.updated")).scalars().all()[-1]
+    )
+    assert "checks" in entry.detail["changed"]
+
+
+# --- Checks the camera can see (migration 0025) -----------------------------------
+
+
+def test_a_check_the_camera_cannot_see_from_its_side_is_refused(client, admin):
+    # Knee valgus is a sideways movement of the knee: only seen from the front.
+    response = client.post(ADMIN, json=template(camera_view="side"), headers=admin)
+
+    assert response.status_code == 422
+    assert "only be measured with the patient filmed from the front" in response.text
+
+
+def test_turning_an_exercise_to_a_side_its_checks_cannot_be_seen_from_is_refused(client, admin):
+    created = client.post(ADMIN, json=template(), headers=admin).json()
+
+    response = client.patch(f"{ADMIN}/{created['id']}", json={"camera_view": "side"}, headers=admin)
+
+    assert (response.status_code, response.json()["detail"]["code"]) == (422, "check_not_in_view")
+
+
+def test_the_migration_removes_only_checks_their_camera_cannot_see():
+    from tests.conftest import _load_migration  # noqa: PLC0415
+
+    module = _load_migration("0025_checks_seen_from_their_view")
+    lunge_valgus, squat_back, squat_depth = (
+        module.REMOVED["leg-lunge"][0],
+        *module.REMOVED["squats"],
+    )
+
+    assert not module.seen(lunge_valgus, "side")
+    assert not module.seen(squat_back, "front") and not module.seen(squat_depth, "front")
+    # What each one claims can be seen from the other side.
+    assert module.seen(lunge_valgus, "front") and module.seen(squat_depth, "side")
+    assert module.seen({**squat_back, "measure": "Forward lean of the trunk"}, "side")
+    assert module.seen({"key": "trunk_lean", "measure": "Sideways lean of the trunk"}, "front")
+    assert module.seen({"key": "knee_valgus", "measure": "Inward deviation"}, "front")
+    assert module.CHECK_VIEW == pose_features.CHECK_VIEW
+
+
+def test_the_shipped_exercises_keep_only_checks_their_camera_can_see():
+    for slug, (view, _) in SEEDED_VIEWS.items():
+        for key in SEEDED_CHECKS[slug]:
+            assert pose_features.measurable_from(key, view), (slug, key)
+    assert SEEDED_CHECKS["leg-lunge"] == ["knee_forward", "trunk_lean"]
+    assert SEEDED_CHECKS["squats"] == ["knee_valgus"]

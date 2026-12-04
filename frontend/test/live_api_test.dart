@@ -13,6 +13,7 @@ import 'package:physioai/core/api/token_store.dart';
 import 'package:physioai/features/admin/admin_repository.dart';
 import 'package:physioai/features/account/account_repository.dart';
 import 'package:physioai/features/admin/exercise_library_repository.dart';
+import 'package:physioai/features/admin/scoring_models_repository.dart';
 import 'package:physioai/features/admin/user_management_repository.dart';
 import 'package:physioai/features/auth/auth_models.dart';
 import 'package:physioai/features/auth/auth_repository.dart';
@@ -22,7 +23,9 @@ import 'package:physioai/features/notifications/notifications_repository.dart';
 import 'package:physioai/features/patient/patient_repository.dart';
 import 'package:physioai/features/physio/physio_repository.dart';
 import 'package:physioai/features/session/live_session.dart';
+import 'package:physioai/features/session/precheck.dart';
 import 'package:physioai/features/session/repetitions.dart';
+import 'package:physioai/features/session/session_records.dart';
 
 import 'live_session_test.dart' show armFrame, repFrames;
 
@@ -261,12 +264,19 @@ void main() {
       Map<String, dynamic> measured({
         double light = 0.6,
         double seen = 0.9,
+        double facing = 0.7,
       }) => {
         'brightness': light,
         'held_ms': needs.holdMs + 100,
         'visibility': {for (final name in needs.requiredLandmarks) name: seen},
+        'shoulder_ratio': facing,
       };
-      for (final poor in [measured(light: 0.05), measured(seen: 0.2)]) {
+      expect(needs.cameraView, CameraView.front);
+      for (final poor in [
+        measured(light: 0.05),
+        measured(seen: 0.2),
+        measured(facing: 0.2), // side-on to an exercise that faces the camera
+      ]) {
         await expectLater(
           patientRepo.startSession(itemId: squatsItem, evidence: poor),
           throwsA(
@@ -439,6 +449,57 @@ void main() {
           throwsA(isA<ApiException>().having((e) => e.code, 'code', code));
       final stamp = DateTime.now().millisecondsSinceEpoch;
 
+      // The thresholds learned from REHAB24-6 (migration 0017) leave Arm
+      // Abduction with no check that can pause: none of its checks tells
+      // incorrect from correct from the front. To exercise the safety pause
+      // end to end, an admin gives trunk lean a RED for this test and puts
+      // the thresholds back afterwards.
+      final adminApi = _client();
+      await AuthRepository(adminApi).signIn(
+        identifier: _adminEmail,
+        password: _adminPassword,
+        role: UserRole.admin,
+      );
+      final library = ExerciseLibraryRepository(adminApi);
+      final armTemplate = (await library.all()).firstWhere(
+        (e) => e.name == 'Arm Abduction',
+      );
+      Map<String, dynamic> checkJson(
+        SeverityCheck c, {
+        double? red,
+        bool? validated,
+      }) => {
+        'key': c.key,
+        'label': c.label,
+        'measure': c.measure,
+        'unit': c.unit,
+        'info': c.info,
+        'amber': c.amber,
+        'red': red ?? c.red,
+        'corrective_message': c.correctiveMessage,
+        'validated': validated ?? c.validated,
+        'validation_note': validated == true
+            ? 'Validated for the end-to-end test only; put back afterwards.'
+            : c.validationNote,
+      };
+      final shippedChecks = [for (final c in armTemplate.checks) checkJson(c)];
+      // Arm Abduction's checks are review-only (migration 0022): they would
+      // say nothing to the patient. The test validates them for its run.
+      expect(armTemplate.checks.every((c) => !c.validated), isTrue);
+      await library.update(armTemplate.id, {
+        'checks': [
+          for (final c in armTemplate.checks)
+            checkJson(
+              c,
+              red: c.key == 'trunk_lean' && c.red == null ? c.amber + 10 : null,
+              validated: true,
+            ),
+        ],
+      });
+      addTearDown(
+        () => library.update(armTemplate.id, {'checks': shippedChecks}),
+      );
+
       // A physiotherapist prescribes Arm Abduction to a new patient.
       final physioApi = _client();
       await AuthRepository(physioApi).signIn(
@@ -500,8 +561,10 @@ void main() {
       expect(reminder, isNotNull, reason: 'the scheduler sent no reminder');
       expect(reminder!.title, 'Time for your exercises');
       expect(reminder.link, '/patient/session/${assigned.items.single.id}');
-      // And only one, however many times the scheduler runs.
-      await Future<void>.delayed(const Duration(seconds: 5));
+      // And only one, however many times the scheduler runs. The wait is
+      // kept under five seconds: that is when the test server closes an idle
+      // connection, and a request sent at that instant can be lost.
+      await Future<void>.delayed(const Duration(seconds: 3));
       expect(
         (await inbox.feed()).items.where((n) => n.kind == 'session_reminder'),
         hasLength(1),
@@ -523,6 +586,7 @@ void main() {
           'brightness': 0.6,
           'held_ms': needs.holdMs + 100,
           'visibility': {for (final name in needs.requiredLandmarks) name: 0.9},
+          'shoulder_ratio': needs.cameraView == CameraView.side ? 0.2 : 0.7,
         },
       );
       expect(session.status, 'active');
@@ -543,8 +607,12 @@ void main() {
         repsPerSet: needs.reps,
         minVisibility: needs.minVisibility,
         aspectRatio: 4 / 3,
+        // As the screen does: the session says which angles to send with
+        // each repetition, so its first ones can become a reference.
+        series: session.series,
       );
       expect(engine.canCount, isTrue);
+      expect(session.series, isNotNull);
       var clock = 0.0;
       RepetitionDraft perform({double lean = 0, double bend = 0}) {
         final drafts = [
@@ -673,6 +741,7 @@ void main() {
           'brightness': 0.6,
           'held_ms': needs.holdMs + 100,
           'visibility': {for (final name in needs.requiredLandmarks) name: 0.9},
+          'shoulder_ratio': needs.cameraView == CameraView.side ? 0.2 : 0.7,
         },
       );
       await patientRepo.recordRepetition(
@@ -712,6 +781,74 @@ void main() {
         (await physioRepo.patientSessions(patient.account.id)).map((s) => s.id),
         [second.id, session.id],
       );
+      // The patient's own reference: the physiotherapist makes it from two
+      // repetitions of the first session, and the next session is judged
+      // against it.
+      final supervised = await physioRepo.session(session.id);
+      expect(supervised.referenceSupported, isTrue);
+      final usable = [
+        for (final r in supervised.repetitions)
+          if (r.canBeReference && r.tier != FeedbackTier.red) r,
+      ];
+      expect(usable.length, greaterThanOrEqualTo(2));
+      final red = supervised.repetitions.firstWhere(
+        (r) => r.tier == FeedbackTier.red,
+      );
+      await expectLater(
+        physioRepo.setReference(patient.account.id, [usable[0].id, red.id]),
+        refusedWith('reference_red'),
+      );
+      final reference = await physioRepo.setReference(patient.account.id, [
+        usable[0].id,
+        usable[1].id,
+      ]);
+      expect(reference.exercise.id, exercise.id);
+      expect(
+        [for (final r in await physioRepo.references(patient.account.id)) r.id],
+        [reference.id],
+      );
+      expect(
+        (await physioRepo.session(
+          session.id,
+        )).repetitions.where((r) => r.inReference).map((r) => r.id),
+        [usable[0].id, usable[1].id],
+      );
+      final judged = await patientRepo.startSession(
+        itemId: item.id,
+        evidence: {
+          'brightness': 0.6,
+          'held_ms': needs.holdMs + 100,
+          'visibility': {for (final name in needs.requiredLandmarks) name: 0.9},
+          'shoulder_ratio': needs.cameraView == CameraView.side ? 0.2 : 0.7,
+        },
+      );
+      final again = LiveSessionEngine(
+        exerciseSlug: needs.exercise.slug,
+        targetJoints: needs.exercise.targetJoints,
+        checkKeys: [for (final check in judged.checks) check.key],
+        sets: needs.sets,
+        repsPerSet: needs.reps,
+        minVisibility: needs.minVisibility,
+        aspectRatio: 4 / 3,
+        series: judged.series,
+      );
+      final drafts = [
+        for (final frame in repFrames(clock)) ?again.add(frame, frame.timeMs),
+      ];
+      clock += 1000;
+      final clean = await patientRepo.recordRepetition(
+        sessionId: judged.id,
+        repetition: drafts.single,
+      );
+      expect(clean.judgedCorrect, isNotNull);
+      final judgedSummary = (await patientRepo.endSession(judged.id)).summary!;
+      expect(judgedSummary.scoringVersion, personalScoringVersion);
+      final judgedDetail = await physioRepo.session(judged.id);
+      expect(judgedDetail.judgedAgainstReference, isTrue);
+      expect(judgedDetail.repetitions.single.referenceDistance, isNotNull);
+      await physioRepo.retireReference(patient.account.id, reference.id);
+      expect(await physioRepo.references(patient.account.id), isEmpty);
+
       final reviewed = await physioRepo.markSessionReviewed(session.id);
       expect(reviewed.isReviewed, isTrue);
       expect(
@@ -785,12 +922,6 @@ void main() {
       );
 
       // The pause and its acknowledgment are on the audit trail.
-      final adminApi = _client();
-      await AuthRepository(adminApi).signIn(
-        identifier: _adminEmail,
-        password: _adminPassword,
-        role: UserRole.admin,
-      );
       expect(
         (await AdminRepository(adminApi).auditLog()).map((e) => e.action),
         containsAll([
@@ -992,5 +1123,76 @@ void main() {
     },
     skip: _live ? false : 'Needs a running API: see tool/live_api_test.sh',
     timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    'the scoring model registry is read and guarded by the live API',
+    () async {
+      Matcher refusedWith(String code) =>
+          throwsA(isA<ApiException>().having((e) => e.code, 'code', code));
+      final adminApi = _client();
+      await AuthRepository(adminApi).signIn(
+        identifier: _adminEmail,
+        password: _adminPassword,
+        role: UserRole.admin,
+      );
+      final models = ScoringModelsRepository(adminApi);
+
+      // Something always scores sessions, and exactly one thing does; beside
+      // it, exactly one reference model judges patients with a reference
+      // (migration 0024).
+      final registry = await models.registry();
+      expect(registry.current.version, registry.production);
+      expect(
+        registry.models.where((m) => m.isProduction && !m.isReference),
+        hasLength(1),
+      );
+      expect(registry.referenceProduction, 'personal-2');
+      expect(registry.currentReference!.kind, 'reference');
+      expect(registry.models.map((m) => m.version), contains('rules-1'));
+
+      // The validation data is counted, and only an admin can read it.
+      final validation = await models.validationSummary();
+      expect(validation.labelledRepetitions, greaterThanOrEqualTo(0));
+
+      // Nothing that is not a complete, evaluated model gets in. These
+      // leave nothing behind, so they are safe against any database.
+      await expectLater(
+        models.register({
+          'record': {'model_version': 'not-a-model'},
+          'splits': '{}',
+          'weights_b64': '',
+          'weights_sha256': 'a' * 64,
+        }),
+        refusedWith('record_incomplete'),
+      );
+      await expectLater(
+        models.promote('no-such-model', 'Checking the gate.'),
+        refusedWith('not_found'),
+      );
+      await expectLater(
+        models.addEvaluation({
+          'model_version': 'no-such-model',
+          'eval_set': 'REHAB24-6:test:none:none',
+          'metrics': {'agreement': 1.0, 'repetitions': 1},
+        }),
+        refusedWith('not_found'),
+      );
+      expect((await models.registry()).production, registry.production);
+
+      // The registry belongs to admins only.
+      final physioApi = _client();
+      await AuthRepository(physioApi).signIn(
+        identifier: _physioEmail,
+        password: _physioPassword,
+        role: UserRole.physiotherapist,
+      );
+      await expectLater(
+        ScoringModelsRepository(physioApi).registry(),
+        refusedWith('forbidden'),
+      );
+    },
+    skip: _live ? false : 'Needs a running API: see tool/live_api_test.sh',
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 }

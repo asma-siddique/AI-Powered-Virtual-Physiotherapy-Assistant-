@@ -379,7 +379,7 @@ void main() {
       expect(find.text('Warm up for longer.'), findsOneWidget);
     });
 
-    testWidgets('a session without them shows nothing about pain', (
+    testWidgets('a session without them says pain was not answered', (
       tester,
     ) async {
       await openAsPatient(
@@ -390,7 +390,11 @@ void main() {
 
       await tapKey(tester, 'open-session-s1');
 
-      expect(find.byKey(const Key('detail-pain')), findsNothing);
+      // Said as such, not left out and not shown as 0 (SCRUM-389).
+      expect(
+        tester.widget<Text>(find.byKey(const Key('detail-pain'))).data,
+        'Pain (0 to 10): not answered.',
+      );
       expect(find.byKey(const Key('detail-patient-note')), findsNothing);
     });
   });

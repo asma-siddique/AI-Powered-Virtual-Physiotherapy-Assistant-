@@ -7,7 +7,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from app import clock, consent_service, errors
+from app import clock, consent_service, errors, profile_service, rls
 from app.config import get_settings
 from app.db import get_db
 from app.models import Account, AuthSession, Role
@@ -60,6 +60,8 @@ def get_auth_context(
     account = db.get(Account, session.account_id)
     if account is None or not account.is_active:
         raise errors.unauthenticated("session_revoked")
+    # From here on the database itself only shows this person's rows (US 8.1).
+    rls.set_user(db, account)
 
     now = clock.utcnow()
     if now - session.last_seen_at > timedelta(seconds=60):
@@ -91,8 +93,20 @@ def require_role(*roles: Role) -> Callable[[AuthContext], Account]:
     return dependency
 
 
+def require_verified_physiotherapist(auth: ReadyAuth, db: DbSession) -> Account:
+    """A physiotherapist whose registration an admin has approved. Every
+    physiotherapist-only endpoint goes through here, so one waiting for a
+    review, or rejected, can reach nobody's patients."""
+    if auth.account.role != Role.physiotherapist:
+        raise errors.forbidden()
+    status = profile_service.status_of(db, auth.account.id)
+    if status != "verified":
+        raise errors.physiotherapist_not_verified(rejected=status == "rejected")
+    return auth.account
+
+
 PatientUser = Annotated[Account, Depends(require_role(Role.patient))]
-PhysioUser = Annotated[Account, Depends(require_role(Role.physiotherapist))]
+PhysioUser = Annotated[Account, Depends(require_verified_physiotherapist)]
 AdminUser = Annotated[Account, Depends(require_role(Role.admin))]
 
 

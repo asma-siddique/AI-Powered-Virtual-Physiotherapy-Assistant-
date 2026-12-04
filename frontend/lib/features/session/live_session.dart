@@ -18,6 +18,7 @@ class LiveSessionEngine {
     required this.repsPerSet,
     required this.minVisibility,
     required this.aspectRatio,
+    this.series,
   }) : checkKeys = List.unmodifiable(checkKeys),
        _counter = repProfiles[exerciseSlug] == null
            ? null
@@ -35,12 +36,27 @@ class LiveSessionEngine {
   /// Width over height of the camera picture; angles are skewed without it.
   final double aspectRatio;
 
+  /// Set when a trained model scores the session: every frame of a
+  /// repetition is then kept, measured the way the model was trained.
+  final SeriesSpec? series;
+
   final RepCounter? _counter;
   final _worst = <String, double>{};
+
+  /// One entry per frame of the repetition in progress, in the order of
+  /// [SeriesSpec.channels].
+  final _frames = <List<double?>>[];
+
+  /// The lowest working-joint angle reached during the repetition, for the
+  /// depth check: it is judged on the lowest point, not the worst frame.
+  double? _lowestDepth;
 
   /// The last three values seen for each check, so one wild camera frame
   /// cannot become the "worst" of a repetition and pause a session by itself.
   final _recent = <String, List<double>>{};
+
+  /// Frames seen during the repetition in progress, for its frame rate.
+  int _repFrames = 0;
   int _set = 1;
   int _repsInSet = 0;
   int _counted = 0;
@@ -60,17 +76,71 @@ class LiveSessionEngine {
   /// True once every prescribed set has all its repetitions.
   bool get prescriptionDone => _set > sets;
 
-  /// Whether a check's value can be judged as "the worst seen during the
-  /// repetition". Depth is the one that cannot: it is about the lowest point
-  /// reached, which needs its own rule and is not built yet.
-  bool _measurable(String key) =>
-      key != 'depth' && isCheckSupported(key, exerciseSlug);
+  /// Whether this version can measure a check for this exercise.
+  bool _measurable(String key) => isCheckSupported(key, exerciseSlug);
+
+  /// Forgets what was measured during the repetition in progress.
+  void _clearRep() {
+    _worst.clear();
+    _lowestDepth = null;
+    _frames.clear();
+    _repFrames = 0;
+  }
+
+  /// Keeps what the session's classifier reads from one frame.
+  void _keepFrame(PoseFrame frame) {
+    final spec = series;
+    if (spec == null) return;
+    final features = frameFeatures(
+      frame.landmarks,
+      aspectRatio: aspectRatio,
+      exerciseSlug: exerciseSlug,
+      targetJoints: spec.joints,
+      checkKeys: spec.checks,
+      minVisibility: minVisibility,
+    );
+    _frames.add([
+      for (final channel in spec.channels)
+        features.jointAngles[channel] ?? features.checks[channel],
+    ]);
+  }
+
+  /// The repetition's frames as they are sent: all of them, or evenly
+  /// thinned to the most the server reads. Null when the session does not
+  /// ask for them or there are too few to say anything.
+  List<List<double?>>? _framesToSend() {
+    final spec = series;
+    if (spec == null || _frames.length < 2) return null;
+    final count = _frames.length;
+    if (count <= spec.maxFrames) return List.of(_frames);
+    return [
+      for (var i = 0; i < spec.maxFrames; i++)
+        _frames[(i * (count - 1) / (spec.maxFrames - 1)).round()],
+    ];
+  }
+
+  /// What is sent for one check when a repetition ends. Most checks send the
+  /// worst value held during it; depth sends how far its lowest point stayed
+  /// short of the target. Null when the check was never clearly in view.
+  double? _measureOf(String key) {
+    if (key != 'depth') return _worst[key];
+    final lowest = _lowestDepth;
+    return lowest == null ? null : depthShortfall(exerciseSlug, lowest);
+  }
+
+  /// Frames a second during a repetition from [startedMs] to [endedMs]: the
+  /// gaps between the frames seen, over its length. Null when too short to say.
+  double? _frameRate(double startedMs, double endedMs) {
+    final length = endedMs - startedMs;
+    if (length <= 0 || _repFrames < 2) return null;
+    return (_repFrames - 1) * 1000 / length;
+  }
 
   /// Forgets a movement in progress, for example when the session is paused.
   /// Counting starts again once the resting position has been seen.
   void interrupt() {
     _counter?.reset();
-    _worst.clear();
+    _clearRep();
     _recent.clear();
   }
 
@@ -128,6 +198,10 @@ class LiveSessionEngine {
     final wasInRep = counter.inRep;
     final rep = counter.add(sessionMs, angle);
     final measuring = counter.inRep || rep != null;
+    if (measuring) {
+      _keepFrame(frame);
+      _repFrames += 1;
+    }
 
     for (final key in checkKeys) {
       final value = features.checks[key];
@@ -135,12 +209,17 @@ class LiveSessionEngine {
       final steady = _steady(key, value);
       // Only what happens during the movement itself is held against it.
       if (!measuring) continue;
+      if (key == 'depth') {
+        final lowest = _lowestDepth;
+        if (lowest == null || steady < lowest) _lowestDepth = steady;
+        continue;
+      }
       final worst = _worst[key];
       if (worst == null || steady > worst) _worst[key] = steady;
     }
     if (!measuring && wasInRep) {
       // The movement was given up half-way or lost from view.
-      _worst.clear();
+      _clearRep();
     }
     if (rep == null) return null;
 
@@ -151,9 +230,11 @@ class LiveSessionEngine {
       endedMs: rep.endedMs.round(),
       // Every check is accounted for; one that was never in view is null
       // rather than left out or guessed.
-      measures: {for (final key in checkKeys) key: _worst[key]},
+      measures: {for (final key in checkKeys) key: _measureOf(key)},
+      frames: _framesToSend(),
+      frameRate: _frameRate(rep.startedMs, rep.endedMs),
     );
-    _worst.clear();
+    _clearRep();
     _repsInSet += 1;
     _counted += 1;
     _rollOver();

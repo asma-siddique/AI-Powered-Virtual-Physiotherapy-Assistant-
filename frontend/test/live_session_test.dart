@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:physioai/core/api/api_exception.dart';
+import 'package:physioai/core/voice/voice_coach.dart';
 import 'package:physioai/features/exercises/exercise_models.dart';
 import 'package:physioai/features/session/live_session.dart';
 import 'package:physioai/features/session/pose/pose_models.dart';
@@ -152,27 +153,36 @@ LiveSessionEngine engineFor({
 List<RepetitionDraft> feed(LiveSessionEngine engine, List<PoseFrame> frames) =>
     [for (final frame in frames) ?engine.add(frame, frame.timeMs)];
 
-/// Jane starts a session of Arm Abduction: two sets of three.
+/// Jane starts a session of Arm Abduction: two sets of three, with
+/// [restSeconds] of rest between them.
 Future<({FakeCamera camera, FakePatientRepository patient})> startArmSession(
   WidgetTester tester, {
   FakePatientRepository? patient,
+  int restSeconds = 30,
+  VoiceMuteStore? muteStore,
+  Size size = const Size(1400, 1100),
 }) async {
   final repository = (patient ?? FakePatientRepository())
     ..plan = plan('Shoulder plan', [armAbduction])
     ..checks = const [trunkLean, elbowBend]
-    ..requirements['item-0'] = const PrecheckRequirements(
+    ..requirements['item-0'] = PrecheckRequirements(
       itemId: 'item-0',
       exercise: armAbduction,
       sets: 2,
       reps: 3,
-      restSeconds: 30,
+      restSeconds: restSeconds,
       difficulty: Difficulty.easy,
       requiredLandmarks: arms,
       minVisibility: 0.6,
       minBrightness: 0.25,
       holdMs: 1500,
     );
-  final opened = await openSession(tester, patient: repository);
+  final opened = await openSession(
+    tester,
+    patient: repository,
+    muteStore: muteStore,
+    size: size,
+  );
   await passCheck(tester, opened.camera);
   return opened;
 }
@@ -231,10 +241,12 @@ String textOf(WidgetTester tester, String key) =>
 Finder within(String key, String text) =>
     find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
 
-/// Ticks "I understand" on the safety pause, then resumes.
+/// Ticks "I understand" on the safety pause, resumes, and waits out the
+/// countdown before counting starts again (SCRUM-245).
 Future<void> acknowledgePause(WidgetTester tester) async {
   if (!resumeEnabled(tester)) await tapKey(tester, 'pause-understood');
   await tapKey(tester, 'acknowledge-pause');
+  await tester.pump(const Duration(seconds: 3));
 }
 
 bool resumeEnabled(WidgetTester tester) =>
@@ -532,7 +544,7 @@ void main() {
     });
 
     test('an exercise it has no profile for is not counted', () {
-      final engine = engineFor(slug: 'leg-lunge');
+      final engine = engineFor(slug: 'shoulder-press');
       expect(engine.canCount, isFalse);
       expect(feed(engine, repFrames(0)), isEmpty);
       expect(engineFor(slug: '').canCount, isFalse);
@@ -566,6 +578,9 @@ void main() {
         await doRep(tester, opened.camera);
         expect(textOf(tester, 'rep-count'), '0');
         expect(textOf(tester, 'set-progress'), 'Set 2 of 2');
+        // The prescribed rest comes between the two sets.
+        expect(find.byKey(const Key('rest')), findsOneWidget);
+        await tapKey(tester, 'skip-rest');
 
         for (var i = 0; i < 3; i++) {
           await doRep(tester, opened.camera);
@@ -604,6 +619,8 @@ void main() {
       await doRep(tester, opened.camera, lean: 12, elbow: 12);
       expect(within('rep-feedback-amber', trunkLean.message), findsOneWidget);
 
+      // That finished the first set; the next starts after the rest.
+      await tapKey(tester, 'skip-rest');
       await doRep(tester, opened.camera);
       expect(within('rep-feedback-ok', 'Good repetition.'), findsOneWidget);
       expect(
@@ -847,6 +864,310 @@ void main() {
       expect(opened.patient.acknowledged, isEmpty);
       expect(within('summary-red', '1'), findsOneWidget);
       expect(within('summary-repetitions', '1'), findsOneWidget);
+    });
+  });
+
+  // SCRUM-173: the prescribed rest between sets, and finishing after the
+  // last one.
+  group('Rest between sets', () {
+    /// Jane does the three repetitions of the first set.
+    Future<void> firstSet(WidgetTester tester, FakeCamera camera) async {
+      for (var i = 0; i < 3; i++) {
+        await doRep(tester, camera);
+      }
+    }
+
+    testWidgets('a 2-set plan runs set, rest, set, finish', (tester) async {
+      final opened = await startArmSession(tester);
+
+      await firstSet(tester, opened.camera);
+      expect(find.byKey(const Key('rest')), findsOneWidget);
+      expect(textOf(tester, 'rest-countdown'), '0:30');
+      expect(find.text('Resting'), findsOneWidget);
+      expect(textOf(tester, 'set-progress'), 'Set 2 of 2');
+
+      // The countdown runs down a second at a time, then the next set starts.
+      await tester.pump(const Duration(seconds: 1));
+      expect(textOf(tester, 'rest-countdown'), '0:29');
+      await tester.pump(const Duration(seconds: 28));
+      expect(textOf(tester, 'rest-countdown'), '0:01');
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const Key('rest')), findsNothing);
+      expect(find.text('Session in progress'), findsOneWidget);
+
+      for (var i = 0; i < 3; i++) {
+        await doRep(tester, opened.camera);
+      }
+      // No rest after the last set: finishing is offered instead.
+      expect(find.byKey(const Key('rest')), findsNothing);
+      expect(find.byKey(const Key('prescription-done')), findsOneWidget);
+      expect(within('end-session', 'Finish Session'), findsOneWidget);
+      expect(
+        [
+          for (final stored in opened.patient.storedRepetitions)
+            (stored.setNumber, stored.repNumber),
+        ],
+        [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)],
+      );
+
+      // Every set is done, so finishing does not ask "are you sure?".
+      await tapKey(tester, 'end-session');
+      expect(find.byKey(const Key('confirm-end-session')), findsNothing);
+      expect(opened.patient.ended, ['session-1']);
+      expect(find.byKey(const Key('session-summary')), findsOneWidget);
+      expect(within('summary-repetitions', '6'), findsOneWidget);
+    });
+
+    testWidgets('movement during the rest is not counted', (tester) async {
+      final opened = await startArmSession(tester);
+      await firstSet(tester, opened.camera);
+
+      await doRep(tester, opened.camera);
+      await doRep(tester, opened.camera);
+
+      expect(opened.patient.repetitionWrites, hasLength(3));
+      expect(textOf(tester, 'rep-count'), '0');
+      expect(find.byKey(const Key('rest')), findsOneWidget);
+
+      // Once the rest is over, the next set counts from the start.
+      await tester.pump(const Duration(seconds: 30));
+      await doRep(tester, opened.camera);
+      final next = opened.patient.repetitionWrites.last.repetition;
+      expect((next.setNumber, next.repNumber), (2, 1));
+      expect(textOf(tester, 'rep-count'), '1');
+    });
+
+    testWidgets('the rest can be skipped', (tester) async {
+      final opened = await startArmSession(tester);
+      await firstSet(tester, opened.camera);
+      expect(textOf(tester, 'rest-countdown'), '0:30');
+
+      await tapKey(tester, 'skip-rest');
+
+      expect(find.byKey(const Key('rest')), findsNothing);
+      await doRep(tester, opened.camera);
+      final next = opened.patient.repetitionWrites.last.repetition;
+      expect((next.setNumber, next.repNumber), (2, 1));
+      // The skipped timer does not come back later.
+      await tester.pump(const Duration(seconds: 31));
+      expect(find.byKey(const Key('rest')), findsNothing);
+    });
+
+    testWidgets('with no rest prescribed the next set starts at once', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester, restSeconds: 0);
+      await firstSet(tester, opened.camera);
+
+      expect(find.byKey(const Key('rest')), findsNothing);
+      await doRep(tester, opened.camera);
+      final next = opened.patient.repetitionWrites.last.repetition;
+      expect((next.setNumber, next.repNumber), (2, 1));
+    });
+
+    testWidgets('a RED repetition that ends a set pauses instead of resting', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester);
+      await doRep(tester, opened.camera);
+      await doRep(tester, opened.camera);
+
+      await doRep(tester, opened.camera, lean: 25);
+
+      expect(find.byKey(const Key('safety-pause')), findsOneWidget);
+      expect(find.byKey(const Key('rest')), findsNothing);
+      // The rest's timer is gone too: nothing appears behind the pause.
+      await tester.pump(const Duration(seconds: 31));
+      await acknowledgePause(tester);
+      expect(find.byKey(const Key('rest')), findsNothing);
+
+      await doRep(tester, opened.camera);
+      final next = opened.patient.repetitionWrites.last.repetition;
+      expect((next.setNumber, next.repNumber), (2, 1));
+    });
+
+    testWidgets('the session can be ended during the rest', (tester) async {
+      final opened = await startArmSession(tester);
+      await firstSet(tester, opened.camera);
+
+      await tapKey(tester, 'end-session');
+      await tapKey(tester, 'confirm-end-session');
+
+      expect(opened.patient.ended, ['session-1']);
+      expect(find.byKey(const Key('session-summary')), findsOneWidget);
+      expect(within('summary-repetitions', '3'), findsOneWidget);
+    });
+  });
+
+  // SCRUM-204: the patient's own pause, separate from the safety pause.
+  group('Pausing the session by hand', () {
+    testWidgets('movement while paused is not counted and the clock stops', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester);
+      await doRep(tester, opened.camera);
+      expect(textOf(tester, 'rep-count'), '1');
+
+      await tapKey(tester, 'pause-session');
+      expect(find.byKey(const Key('manual-pause')), findsOneWidget);
+      expect(find.text('Paused'), findsOneWidget);
+      expect(find.byKey(const Key('pause-session')), findsNothing);
+      final pausedAt = textOf(tester, 'session-timer');
+
+      await doRep(tester, opened.camera);
+      await doRep(tester, opened.camera);
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(opened.patient.repetitionWrites, hasLength(1));
+      expect(textOf(tester, 'rep-count'), '1');
+      expect(textOf(tester, 'session-timer'), pausedAt);
+
+      await tapKey(tester, 'resume-session');
+      expect(find.byKey(const Key('manual-pause')), findsNothing);
+      expect(find.text('Session in progress'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(textOf(tester, 'session-timer'), isNot(pausedAt));
+
+      await doRep(tester, opened.camera);
+      final next = opened.patient.repetitionWrites.last.repetition;
+      expect((next.setNumber, next.repNumber), (1, 2));
+    });
+
+    testWidgets('a movement half done when pausing is not finished off', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester);
+      final frames = repFrames(_clock);
+      _clock += 1000;
+      // Arms raised, then the pause, then the arms come down after resuming.
+      for (final frame in frames.sublist(0, 6)) {
+        await see(tester, opened.camera, frame);
+      }
+      await tapKey(tester, 'pause-session');
+      await tapKey(tester, 'resume-session');
+      for (final frame in frames.sublist(6)) {
+        await see(tester, opened.camera, frame);
+      }
+      expect(opened.patient.repetitionWrites, isEmpty);
+
+      await doRep(tester, opened.camera);
+      expect(opened.patient.repetitionWrites, hasLength(1));
+    });
+
+    testWidgets('pausing during the rest holds the countdown', (tester) async {
+      final opened = await startArmSession(tester);
+      for (var i = 0; i < 3; i++) {
+        await doRep(tester, opened.camera);
+      }
+      await tester.pump(const Duration(seconds: 5));
+      expect(textOf(tester, 'rest-countdown'), '0:25');
+
+      await tapKey(tester, 'pause-session');
+      await tester.pump(const Duration(seconds: 10));
+      expect(textOf(tester, 'rest-countdown'), '0:25');
+
+      await tapKey(tester, 'resume-session');
+      await tester.pump(const Duration(seconds: 1));
+      expect(textOf(tester, 'rest-countdown'), '0:24');
+    });
+
+    testWidgets('a paused session can still be ended', (tester) async {
+      final opened = await startArmSession(tester);
+      await doRep(tester, opened.camera);
+      await tapKey(tester, 'pause-session');
+
+      await tapKey(tester, 'end-session');
+      await tapKey(tester, 'confirm-end-session');
+
+      expect(opened.patient.ended, ['session-1']);
+      expect(within('summary-repetitions', '1'), findsOneWidget);
+    });
+
+    testWidgets('there is nothing to pause once every set is done', (
+      tester,
+    ) async {
+      final opened = await startArmSession(tester, restSeconds: 0);
+      for (var i = 0; i < 6; i++) {
+        await doRep(tester, opened.camera);
+      }
+      expect(find.byKey(const Key('prescription-done')), findsOneWidget);
+      expect(find.byKey(const Key('pause-session')), findsNothing);
+    });
+  });
+
+  // SCRUM-245: after a safety pause, a countdown and the patient back in
+  // view before counting starts again.
+  group('Resuming after a safety pause', () {
+    /// A RED repetition, then "I understand" and Resume, without waiting.
+    Future<({FakeCamera camera, FakePatientRepository patient})>
+    pausedThenResumed(WidgetTester tester) async {
+      final opened = await startArmSession(tester);
+      await doRep(tester, opened.camera, lean: 25);
+      expect(find.byKey(const Key('safety-pause')), findsOneWidget);
+      await tapKey(tester, 'pause-understood');
+      await tapKey(tester, 'acknowledge-pause');
+      return opened;
+    }
+
+    testWidgets('counting waits for a countdown', (tester) async {
+      final opened = await pausedThenResumed(tester);
+
+      expect(find.byKey(const Key('safety-pause')), findsNothing);
+      expect(find.byKey(const Key('resume-countdown')), findsOneWidget);
+      expect(textOf(tester, 'resume-seconds'), '3');
+      expect(find.text('Getting ready'), findsOneWidget);
+
+      // A repetition during the countdown is not counted.
+      await doRep(tester, opened.camera);
+      expect(opened.patient.repetitionWrites, hasLength(1));
+
+      await tester.pump(const Duration(seconds: 1));
+      expect(textOf(tester, 'resume-seconds'), '2');
+      await tester.pump(const Duration(seconds: 2));
+      // She is in view, so counting starts again at once.
+      expect(find.byKey(const Key('resume-countdown')), findsNothing);
+      expect(find.text('Session in progress'), findsOneWidget);
+
+      await doRep(tester, opened.camera);
+      final next = opened.patient.repetitionWrites.last.repetition;
+      expect((next.setNumber, next.repNumber), (1, 2));
+    });
+
+    testWidgets('counting waits until the patient is back in view', (
+      tester,
+    ) async {
+      final opened = await pausedThenResumed(tester);
+      // She has walked out of the picture.
+      await see(tester, opened.camera, armFrame(_clock, hidden: arms.toSet()));
+      _clock += 100;
+
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.byKey(const Key('resume-countdown')), findsOneWidget);
+      expect(find.text('Step into view'), findsOneWidget);
+      expect(find.byKey(const Key('resume-seconds')), findsNothing);
+
+      // Back in view: counting starts again.
+      await see(tester, opened.camera, armFrame(_clock));
+      _clock += 100;
+      expect(find.byKey(const Key('resume-countdown')), findsNothing);
+      await doRep(tester, opened.camera);
+      expect(opened.patient.repetitionWrites, hasLength(2));
+    });
+
+    testWidgets('the session can be ended during the countdown', (
+      tester,
+    ) async {
+      final opened = await pausedThenResumed(tester);
+      expect(find.byKey(const Key('pause-session')), findsNothing);
+
+      await tapKey(tester, 'end-session');
+      await tapKey(tester, 'confirm-end-session');
+
+      expect(opened.patient.ended, ['session-1']);
+      expect(find.byKey(const Key('session-summary')), findsOneWidget);
+      // The countdown's timer went with it.
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.byKey(const Key('resume-countdown')), findsNothing);
     });
   });
 }

@@ -5,11 +5,13 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:physioai/core/api/api_exception.dart';
+import 'package:physioai/core/voice/voice_coach.dart';
 import 'package:physioai/features/auth/auth_models.dart';
 import 'package:physioai/features/exercises/exercise_models.dart';
 import 'package:physioai/features/session/pose/pose_models.dart';
 import 'package:physioai/features/session/pose/pose_source.dart';
 import 'package:physioai/features/session/precheck.dart';
+import 'package:physioai/features/session/session_tips.dart';
 
 import 'auth_flow_test.dart';
 import 'plans_test.dart';
@@ -42,12 +44,29 @@ PrecheckRequirements requirementsFor(
 );
 
 /// The camera at one moment: everyone fully in view unless told otherwise.
+/// Where a person's shoulders and hips sit in the picture, as x and y
+/// fractions. Facing the camera the shoulders are wide against the trunk;
+/// side-on they overlap.
+const _frontTorso = {
+  'left_shoulder': (0.43, 0.35),
+  'right_shoulder': (0.57, 0.35),
+  'left_hip': (0.46, 0.6),
+  'right_hip': (0.54, 0.6),
+};
+const _sideTorso = {
+  'left_shoulder': (0.5, 0.35),
+  'right_shoulder': (0.51, 0.35),
+  'left_hip': (0.5, 0.6),
+  'right_hip': (0.51, 0.6),
+};
+
 PoseFrame frame(
   double timeMs, {
   double brightness = 0.6,
   Set<String> hidden = const {},
   bool nobody = false,
   double visibility = 0.95,
+  bool sideOn = false,
 }) => PoseFrame(
   timeMs: timeMs,
   brightness: brightness,
@@ -55,7 +74,11 @@ PoseFrame frame(
       ? const {}
       : {
           for (final name in poseLandmarkNames)
-            name: Landmark(0.5, 0.5, hidden.contains(name) ? 0.1 : visibility),
+            name: Landmark(
+              (sideOn ? _sideTorso : _frontTorso)[name]?.$1 ?? 0.5,
+              (sideOn ? _sideTorso : _frontTorso)[name]?.$2 ?? 0.5,
+              hidden.contains(name) ? 0.1 : visibility,
+            ),
         },
 );
 
@@ -85,8 +108,13 @@ class FakeCamera implements PoseSource {
     if (problem != null) throw problem!;
   }
 
+  /// Like the real camera: once stopped, it closes its frames and nothing it
+  /// sees reaches the app any more.
   @override
-  Future<void> stop() async => stopped = true;
+  Future<void> stop() async {
+    stopped = true;
+    await _frames.close();
+  }
 
   void show(PoseFrame frame) {
     if (stopped) {
@@ -102,6 +130,9 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
   FakeCamera? camera,
   FakePatientRepository? patient,
   bool withCamera = true,
+  VoiceMuteStore? muteStore,
+  SessionTipsStore? tipsStore,
+  Size size = const Size(1400, 1100),
 }) async {
   final fakeCamera = camera ?? FakeCamera();
   final repository =
@@ -120,8 +151,15 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
     ),
     patient: repository,
     camera: withCamera ? fakeCamera : null,
+    muteStore: muteStore,
+    tipsStore: tipsStore,
+    size: size,
   );
-  await tester.tap(find.text('My Exercise Plan'));
+  // The sidebar on a wide screen, the bottom bar on a phone.
+  final sidebar = find.text('My Exercise Plan');
+  await tester.tap(
+    sidebar.evaluate().isNotEmpty ? sidebar : find.text('Exercises'),
+  );
   await tester.pumpAndSettle();
   await tapKey(tester, 'start-item-item-0');
   return (camera: fakeCamera, patient: repository);
@@ -318,6 +356,19 @@ void main() {
   });
 
   group('Camera check', () {
+    testWidgets(
+      'the camera stays on and is listened to while the check is open',
+      (tester) async {
+        final opened = await openSession(tester);
+        // Time passes before the first frame arrives, as with a real webcam.
+        await tester.pump(const Duration(seconds: 2));
+        expect(opened.camera.stopped, isFalse);
+
+        await see(tester, opened.camera, frame(0, brightness: 0.1));
+        expect(guidance(tester), contains('too dark'));
+      },
+    );
+
     testWidgets('shows the exercise, what must be in view, and waits', (
       tester,
     ) async {

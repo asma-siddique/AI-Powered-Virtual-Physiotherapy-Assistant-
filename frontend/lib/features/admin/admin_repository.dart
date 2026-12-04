@@ -46,6 +46,12 @@ class AuditEntry {
   String get description => switch (action) {
     'account.registered' =>
       'A patient registered and was linked to a physiotherapist',
+    'account.applied' =>
+      'A physiotherapist applied to join, waiting for an admin to check',
+    'physiotherapist.verified' =>
+      "An admin approved a physiotherapist's registration after checking it",
+    'physiotherapist.rejected' =>
+      "An admin rejected a physiotherapist's application",
     'account.seeded' => 'Demo $_role account created',
     'account.created' => 'An admin created a $_role account',
     'account.updated' => "An admin corrected an account's details",
@@ -69,10 +75,16 @@ class AuditEntry {
       "An admin edited an exercise's profile or thresholds",
     'exercise_template.activated' => 'An admin switched an exercise on',
     'exercise_template.deactivated' => 'An admin switched an exercise off',
+    'model.registered' => 'An admin registered a scoring model',
+    'model.evaluated' => 'An admin recorded an evaluation of a scoring model',
+    'model.promoted' => 'An admin promoted a scoring model to production',
+    'model.rolled_back' => 'An admin rolled back to an earlier scoring model',
     'auth.lockout' => 'Sign-in paused after repeated unsuccessful attempts',
     'auth.session_revoked' => 'Someone signed a device out of their account',
     'auth.refresh_token_reuse' =>
       'A session was ended after a reused refresh token',
+    'feedback.submitted' => 'A patient left feedback',
+    'feedback.responded' => 'A member of staff answered a patient\'s feedback',
     _ => action,
   };
 }

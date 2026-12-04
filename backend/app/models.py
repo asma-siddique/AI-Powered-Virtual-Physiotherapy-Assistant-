@@ -11,10 +11,12 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Identity,
     Index,
     Integer,
+    LargeBinary,
     SmallInteger,
     String,
     Text,
@@ -23,7 +25,7 @@ from sqlalchemy import (
     text,
     true,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from app.db import Base
 
@@ -89,6 +91,69 @@ class InviteCode(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     redeemed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     redeemed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+
+
+class PhysiotherapistProfile(Base):
+    """A physiotherapist's professional registration, and whether an admin
+    has checked it. One row per physiotherapist account.
+
+    The app never checks a registration by itself: an admin looks the number
+    up on the council's own website and records the decision here, with who
+    made it, when, how, and why when it is rejected (migration 0019)."""
+
+    __tablename__ = "physiotherapist_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'verified', 'rejected')", name="ck_physiotherapist_profiles_status"
+        ),
+        CheckConstraint(
+            "review_method IN ('existing_account', 'seeded', 'manual')",
+            name="ck_physiotherapist_profiles_review_method",
+        ),
+        # A decision always says when and how it was made; a pending one has neither.
+        CheckConstraint(
+            "(status = 'pending') = (reviewed_at IS NULL AND review_method IS NULL)",
+            name="ck_physiotherapist_profiles_review_recorded",
+        ),
+        # Only accounts that existed before onboarding may have no registration.
+        CheckConstraint(
+            "(licence_number IS NOT NULL AND council IS NOT NULL) "
+            "OR COALESCE(review_method, '') IN ('existing_account', 'seeded')",
+            name="ck_physiotherapist_profiles_registration",
+        ),
+        CheckConstraint(
+            "review_note IS NULL OR char_length(review_note) BETWEEN 1 AND 500",
+            name="ck_physiotherapist_profiles_review_note_length",
+        ),
+        # One registration cannot be claimed by two accounts. A rejected claim
+        # does not count, so a false one cannot keep the real holder out.
+        Index(
+            "uq_physiotherapist_profiles_registration",
+            "council",
+            "licence_number",
+            unique=True,
+            postgresql_where=text("licence_number IS NOT NULL AND status <> 'rejected'"),
+        ),
+        # The admin's queue: oldest applications first.
+        Index("ix_physiotherapist_profiles_status", "status", "submitted_at"),
+    )
+
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    # The registration number as given by the physiotherapist, and the council
+    # that issued it by its short name in app/schemas.py COUNCILS ("AHPC").
+    licence_number: Mapped[str | None] = mapped_column(String(40))
+    council: Mapped[str | None] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # How the decision was made: "manual" when an admin checked the council's
+    # website, "existing_account" for accounts made before onboarding existed,
+    # "seeded" for the demo physiotherapist that app/seed.py creates.
+    # A new way to verify gets a new value here, not a new table.
+    review_method: Mapped[str | None] = mapped_column(String(20))
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Why it was rejected, shown to the physiotherapist.
+    review_note: Mapped[str | None] = mapped_column(Text)
 
 
 class ConsentRecord(Base):
@@ -181,6 +246,9 @@ class ExerciseTemplate(Base):
     movement_pattern: Mapped[str] = mapped_column(Text)
     instructions: Mapped[str] = mapped_column(Text)
     checks: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    # "front" or "side": which way the patient faces the camera. Some checks
+    # only measure what they claim from one side (migration 0015).
+    camera_view: Mapped[str] = mapped_column(String(5), default="front", server_default="front")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -351,7 +419,17 @@ class ExerciseSession(Base):
     totals: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     form_score: Mapped[int | None] = mapped_column(Integer)
     scored_repetitions: Mapped[int | None] = mapped_column(Integer)
-    scoring_version: Mapped[str | None] = mapped_column(String(20))
+    # From the start of the session: the model that is to score it. A session
+    # keeps the model it started with, whatever is promoted meanwhile.
+    scoring_version: Mapped[str | None] = mapped_column(String(80))
+    # The patient's reference the session is judged against, when it is
+    # scored by app.personal (migration 0016).
+    reference_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("exercise_references.id"))
+    # The production classifier when the session started, which judges every
+    # repetition whatever scores the session: beside the patient's reference
+    # its verdict is kept as a second opinion (migration 0023). Empty when
+    # the rule was in production.
+    classifier_version: Mapped[str | None] = mapped_column(ForeignKey("scoring_models.version"))
     # Set when the session needs a physiotherapist's attention: a RED
     # repetition ("red") or a score below the threshold in force ("low_score").
     flagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -363,11 +441,18 @@ class ExerciseSession(Base):
     # optional: empty means they chose not to answer, never 0.
     pain_before: Mapped[int | None] = mapped_column(SmallInteger)
     pain_after: Mapped[int | None] = mapped_column(SmallInteger)
+    # Repetitions the app counted but the API did not judge, because the
+    # camera was tracked too slowly to trust them (SCRUM-345).
+    slow_tracking_repetitions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     patient_note: Mapped[str | None] = mapped_column(String(500))
     # The physiotherapist's own note on the session.
     clinician_note: Mapped[str | None] = mapped_column(String(2000))
     clinician_note_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     clinician_note_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How long each repetition's feedback took to appear on the patient's
+    # screen after the movement ended, in milliseconds, as the app measured
+    # it (US 3.4: within 300 ms). Empty when the app sent none (migration 0026).
+    feedback_ms: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class SessionRepetition(Base):
@@ -400,6 +485,86 @@ class SessionRepetition(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Set when the patient acknowledges the corrective message of a RED repetition.
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How likely the session's classifier thought this repetition correct, 0
+    # to 1, and which model said so. Empty when no classifier judged it.
+    correct_probability: Mapped[float | None] = mapped_column(Float)
+    model_version: Mapped[str | None] = mapped_column(String(80))
+    # The repetition's joint angles, resampled (app.personal.encode), kept for
+    # the first repetitions of a session so a physiotherapist can make the
+    # patient's reference from them. Angles only, never a picture.
+    series: Mapped[list[list[float | None]] | None] = deferred(mapped_column(JSON(none_as_null=True)))
+    # How far it was from the patient's reference, in degrees, when the
+    # session was judged against one.
+    reference_distance: Mapped[float | None] = mapped_column(Float)
+    # What the session's classifier (classifier_version) made of it, 0 to 1,
+    # whether or not it is what scores the session (migration 0023).
+    classifier_probability: Mapped[float | None] = mapped_column(Float)
+    # What the checks that are not validated yet would have said, for the
+    # physiotherapist only (app.severity.review, migration 0022).
+    review: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class ExerciseReference(Base):
+    """A patient's own correct way of doing one exercise: two repetitions a
+    physiotherapist saw done correctly, averaged (app.personal). Later
+    sessions of that exercise are judged against it. Setting a new one
+    retires the old one, which is kept, so every session can still be traced
+    to the reference that judged it."""
+
+    __tablename__ = "exercise_references"
+    __table_args__ = (
+        Index(
+            "uq_exercise_references_current",
+            "patient_id",
+            "exercise_template_id",
+            unique=True,
+            postgresql_where=text("retired_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    exercise_template_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exercise_templates.id"))
+    # The repetitions it was made from.
+    repetition_ids: Mapped[list[str]] = mapped_column(JSON)
+    # Their mean, as app.personal.encode stores a repetition.
+    series: Mapped[list[list[float | None]]] = deferred(mapped_column(JSON))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retired_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+
+
+class RepetitionLabel(Base):
+    """A physiotherapist's own judgment of one repetition they watched: done
+    correctly or not, how serious they would call it, and which checks were
+    wrong. These are the expert labels the app is validated against on its
+    own patients (migration 0026): the severity agreement of US 3.4, the
+    accuracy of US 4.1 across sessions, and the evidence a review-only check
+    needs before it is validated. One per repetition; the latest replaces the
+    earlier one, and every change is in the audit log."""
+
+    __tablename__ = "repetition_labels"
+    __table_args__ = (
+        UniqueConstraint("repetition_id", name="uq_repetition_labels_repetition"),
+        CheckConstraint(
+            "tier IS NULL OR tier IN ('ok', 'info', 'amber', 'red')", name="ck_repetition_labels_tier"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    repetition_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("session_repetitions.id"))
+    # Whose repetition, so the row is protected like the repetition itself.
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    correct: Mapped[bool] = mapped_column(Boolean)
+    # The tier the physiotherapist would give it; empty when they did not say.
+    tier: Mapped[str | None] = mapped_column(String(8))
+    # The checks the physiotherapist saw go wrong, by key.
+    wrong_checks: Mapped[list[str]] = mapped_column(JSON)
+    note: Mapped[str | None] = mapped_column(String(300))
+    labelled_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Notification(Base):
@@ -418,3 +583,139 @@ class Notification(Base):
     link: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ScoringModel(Base):
+    """Something that can score a session: the transparent rule or a trained
+    classifier (US 4.1), with the record of how it was made. Exactly one is
+    the production model at any moment (US 4.3)."""
+
+    __tablename__ = "scoring_models"
+    __table_args__ = (
+        CheckConstraint("kind IN ('rule', 'classifier')", name="ck_scoring_models_kind"),
+        CheckConstraint("status IN ('candidate', 'production', 'retired')", name="ck_scoring_models_status"),
+        CheckConstraint(
+            "kind = 'rule' OR (weights IS NOT NULL AND weights_sha256 IS NOT NULL)",
+            name="ck_scoring_models_weights",
+        ),
+        Index(
+            "uq_scoring_models_production",
+            "status",
+            unique=True,
+            postgresql_where=text("status = 'production'"),
+        ),
+    )
+
+    version: Mapped[str] = mapped_column(String(80), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    status: Mapped[str] = mapped_column(String(12))
+    # The training record as ml/ wrote it: data checksums, settings, results.
+    record: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # Kept in the database, so going back to an earlier model needs no
+    # deployment. Loaded only when the model is run.
+    weights: Mapped[bytes | None] = deferred(mapped_column(LargeBinary))
+    weights_sha256: Mapped[str | None] = mapped_column(String(64))
+    registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    registered_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+
+
+class ModelEvaluation(Base):
+    """One model scored against one held-out set. Never changed or deleted:
+    the database refuses (migration 0013)."""
+
+    __tablename__ = "model_evaluations"
+    __table_args__ = (
+        CheckConstraint("agreement BETWEEN 0 AND 1", name="ck_model_evaluations_agreement"),
+        Index("ix_model_evaluations_model", "model_version", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    model_version: Mapped[str] = mapped_column(ForeignKey("scoring_models.version"))
+    # Names the held-out set, so two models can be compared on the same one.
+    eval_set: Mapped[str] = mapped_column(String(160))
+    # Share of repetitions where the model agreed with the expert label.
+    agreement: Mapped[float] = mapped_column(Float)
+    balanced_accuracy: Mapped[float | None] = mapped_column(Float)
+    repetitions: Mapped[int] = mapped_column(Integer)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # training_record | uploaded
+    source: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    recorded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+
+
+class ModelPromotion(Base):
+    """A decision to make a model the production one, or to go back to an
+    earlier one, with who decided and on what evidence. Never changed or
+    deleted."""
+
+    __tablename__ = "model_promotions"
+    __table_args__ = (
+        CheckConstraint("action IN ('promote', 'rollback')", name="ck_model_promotions_action"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    action: Mapped[str] = mapped_column(String(10))
+    model_version: Mapped[str] = mapped_column(ForeignKey("scoring_models.version"))
+    previous_version: Mapped[str | None] = mapped_column(ForeignKey("scoring_models.version"))
+    # Both models on the same held-out set; empty for a rollback.
+    evaluation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("model_evaluations.id"))
+    incumbent_evaluation_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("model_evaluations.id"))
+    reason: Mapped[str] = mapped_column(String(300))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Message(Base):
+    """One chat message between a patient and the physiotherapist they are
+    assigned to. A conversation is the pair (patient, physiotherapist): after
+    a reassignment the patient keeps their earlier conversation, and the new
+    physiotherapist starts a new one rather than reading the old one."""
+
+    __tablename__ = "messages"
+    __table_args__ = (
+        CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="ck_messages_body_length"),
+        Index("ix_messages_conversation", "patient_id", "physiotherapist_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    physiotherapist_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    # Either of the two above.
+    sender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When the other person opened the conversation after it arrived.
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Feedback(Base):
+    """Something a patient wants to say about the app, their exercises or one
+    of their sessions. Read by the physiotherapist the patient had when they
+    wrote it and by admins, who can reply and mark it resolved. Kept for
+    good: there is no way to delete it."""
+
+    __tablename__ = "feedback"
+    __table_args__ = (
+        CheckConstraint("category IN ('app', 'exercises', 'session', 'other')", name="ck_feedback_category"),
+        CheckConstraint("status IN ('open', 'resolved')", name="ck_feedback_status"),
+        CheckConstraint("rating IS NULL OR rating BETWEEN 1 AND 5", name="ck_feedback_rating"),
+        CheckConstraint("char_length(message) BETWEEN 1 AND 2000", name="ck_feedback_message_length"),
+        Index("ix_feedback_patient", "patient_id", "created_at"),
+        Index("ix_feedback_physiotherapist", "physiotherapist_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    # The patient's physiotherapist when it was written, if they had one.
+    physiotherapist_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    category: Mapped[str] = mapped_column(String(20))
+    rating: Mapped[int | None] = mapped_column(SmallInteger)
+    message: Mapped[str] = mapped_column(Text)
+    # The session it is about, when the category is "session".
+    session_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("exercise_sessions.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default="open", server_default="open")
+    response: Mapped[str | None] = mapped_column(Text)
+    responded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -15,7 +15,11 @@ import 'reminders.dart';
 
 /// "My Exercise Plan": what the physiotherapist has assigned, in order.
 class ExercisePlanPage extends ConsumerWidget {
-  const ExercisePlanPage({super.key});
+  const ExercisePlanPage({super.key, this.changedAt});
+
+  /// When a plan-update notice says the plan changed; the exercise changed
+  /// then is marked and brought into view (SCRUM-429).
+  final DateTime? changedAt;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -41,6 +45,7 @@ class ExercisePlanPage extends ConsumerWidget {
             ),
           );
         }
+        final changed = changedItemId(plan.items, changedAt);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -58,10 +63,18 @@ class ExercisePlanPage extends ConsumerWidget {
                 padding: const EdgeInsets.only(bottom: 16),
                 child: SlideUpIn(
                   delay: Duration(milliseconds: 60 * item.position),
-                  child: PlanItemCard(
-                    item: item,
-                    done: doneToday.contains(item.exercise.id),
-                  ),
+                  child: item.id == changed
+                      ? _BroughtIntoView(
+                          child: PlanItemCard(
+                            item: item,
+                            done: doneToday.contains(item.exercise.id),
+                            changed: true,
+                          ),
+                        )
+                      : PlanItemCard(
+                          item: item,
+                          done: doneToday.contains(item.exercise.id),
+                        ),
                 ),
               ),
           ],
@@ -71,15 +84,72 @@ class ExercisePlanPage extends ConsumerWidget {
   }
 }
 
+/// The edited exercise whose last change is closest to [at], within a few
+/// minutes: the one a plan-update notice sent at [at] is about (the server
+/// stamps both in the same edit).
+String? changedItemId(List<PlanItem> items, DateTime? at) {
+  if (at == null) return null;
+  const window = Duration(minutes: 5);
+  String? closest;
+  Duration? best;
+  for (final item in items) {
+    final updated = item.updatedAt;
+    if (!item.wasEdited || updated == null) continue;
+    final gap = updated.difference(at).abs();
+    if (gap > window) continue;
+    if (best == null || gap < best) {
+      best = gap;
+      closest = item.id;
+    }
+  }
+  return closest;
+}
+
+/// Scrolls its child into view once, when first shown.
+class _BroughtIntoView extends StatefulWidget {
+  const _BroughtIntoView({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_BroughtIntoView> createState() => _BroughtIntoViewState();
+}
+
+class _BroughtIntoViewState extends State<_BroughtIntoView> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.1,
+        duration: const Duration(milliseconds: 300),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// One prescribed exercise, as the patient reads it: a 3D hologram of the
 /// movement beside what to do.
 class PlanItemCard extends StatelessWidget {
-  const PlanItemCard({super.key, required this.item, this.done = false});
+  const PlanItemCard({
+    super.key,
+    required this.item,
+    this.done = false,
+    this.changed = false,
+  });
 
   final PlanItem item;
 
   /// Performed at least once today.
   final bool done;
+
+  /// The exercise a plan-update notice just told the patient about.
+  final bool changed;
 
   @override
   Widget build(BuildContext context) {
@@ -140,6 +210,14 @@ class PlanItemCard extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
+            if (changed)
+              Pill(
+                'Just changed',
+                key: Key('changed-${item.id}'),
+                icon: Icons.edit_note_rounded,
+                foreground: Colors.white,
+                background: AppColors.navy,
+              ),
             Pill(
               item.prescription,
               icon: Icons.repeat_rounded,
@@ -201,7 +279,11 @@ class PlanItemCard extends StatelessWidget {
     );
     return AppCard(
       padding: const EdgeInsets.all(16),
-      accent: done ? AppColors.severityGreen : null,
+      accent: changed
+          ? AppColors.navy
+          : done
+          ? AppColors.severityGreen
+          : null,
       child: narrow
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

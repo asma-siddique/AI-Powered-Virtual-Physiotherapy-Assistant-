@@ -377,11 +377,13 @@ class _Hero extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              Text(
-                                'AI COACH READY',
-                                style: AppTheme.labelBold.copyWith(
-                                  color: Colors.white,
-                                  fontSize: 11,
+                              Flexible(
+                                child: Text(
+                                  'AI COACH READY',
+                                  style: AppTheme.labelBold.copyWith(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                  ),
                                 ),
                               ),
                             ],
@@ -494,16 +496,21 @@ class _TodayProgress extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(
-              "TODAY'S PLAN",
-              style: AppTheme.labelBold.copyWith(color: AppColors.textMuted),
+            Expanded(
+              child: Text(
+                "TODAY'S PLAN",
+                style: AppTheme.labelBold.copyWith(color: AppColors.textMuted),
+              ),
             ),
-            const Spacer(),
-            Text(
-              '$done of $total completed',
-              style: AppTheme.labelBold.copyWith(
-                color: AppColors.primary,
-                letterSpacing: 0.2,
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                '$done of $total completed',
+                textAlign: TextAlign.end,
+                style: AppTheme.labelBold.copyWith(
+                  color: AppColors.primary,
+                  letterSpacing: 0.2,
+                ),
               ),
             ),
           ],

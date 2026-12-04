@@ -35,13 +35,16 @@ What each value means:
     body's midline (180 minus the knee angle when the knee is on the midline
     side, 0 when it is on the outside), the larger of the two sides.
   - knee_forward: angle of the shin (ankle to knee) from vertical, for the
-    more bent knee (the front knee in a lunge).
+    front leg: the knee higher in the picture. In a lunge the back knee
+    drops towards the floor and can be the more bent one, with its shin
+    almost flat, so the more bent knee is not the front one.
   - hip_sag: how far the hips are off the shoulder-ankle line
     (180 minus the shoulder-hip-ankle angle), the larger of the two sides.
   - depth: the exercise's working joint angle, the smaller of the two sides;
-    elbow for push-ups, knee for squats. Lower means deeper. Turning it into
-    "short of the target at the lowest point" needs the whole repetition and
-    belongs to the severity engine (SCRUM-66), not to a single frame.
+    elbow for push-ups, knee for squats. Lower means deeper. What a
+    repetition is judged on is how far its lowest point stayed short of the
+    target depth (`depth_shortfall`), which needs the whole repetition, so it
+    is worked out when the repetition ends, not per frame.
 
 Where both sides are measured and one value is reported, the worse side is
 taken, so a problem on either side is never hidden.
@@ -73,6 +76,23 @@ JOINT_TRIPLETS: dict[str, tuple[str, str, str]] = {
 
 # The working joint whose angle is the "depth" of each exercise.
 DEPTH_JOINT = {"push-ups": "elbow", "squats": "knee"}
+
+# The working joint's angle at the target depth: the elbow at a right angle at
+# the bottom of a push-up, the knee at a right angle (thighs about parallel to
+# the floor) at the bottom of a squat. Starting values, like the severity
+# thresholds; not derived from REHAB24-6 or clinically reviewed.
+DEPTH_TARGET = {"push-ups": 90.0, "squats": 90.0}
+
+
+def depth_shortfall(exercise_slug: str, lowest_angle: float) -> float | None:
+    """How many degrees a repetition stopped short of the target depth, from
+    the lowest working-joint angle reached during it: 0 at or past the target.
+    This is the value the template's "depth" thresholds are judged against.
+    None when the exercise has no depth target."""
+    target = DEPTH_TARGET.get(exercise_slug)
+    if target is None:
+        return None
+    return max(0.0, lowest_angle - target)
 
 
 @dataclass(frozen=True)
@@ -191,18 +211,18 @@ def _knee_valgus(frame: _Frame, slug: str) -> float | None:
 
 
 def _knee_forward(frame: _Frame, slug: str) -> float | None:
-    best: tuple[float, float] | None = None  # (knee angle, shin angle)
+    best: tuple[float, float] | None = None  # (knee height, shin angle)
     for side in SIDES:
-        pts = frame.points(f"{side}_hip", f"{side}_knee", f"{side}_ankle")
+        pts = frame.points(f"{side}_knee", f"{side}_ankle")
         if pts is None:
             continue
-        hip, knee, ankle = pts
-        knee_angle = _angle_at(hip, knee, ankle)
+        knee, ankle = pts
         shin = _from_vertical(ankle, knee)
-        if knee_angle is None or shin is None:
+        if shin is None:
             continue
-        if best is None or knee_angle < best[0]:
-            best = (knee_angle, shin)
+        # y grows downwards: the smaller y is the higher knee, the front leg.
+        if best is None or knee[1] < best[0]:
+            best = (knee[1], shin)
     return None if best is None else best[1]
 
 
@@ -231,6 +251,25 @@ CHECKS: dict[str, Callable[[_Frame, str], float | None]] = {
     "hip_sag": _hip_sag,
     "depth": _depth,
 }
+
+
+# The only camera view each check measures what it claims from (the same
+# table as ml/rehab/thresholds.py CHECK_VIEW; a test holds them equal). Knee
+# valgus is a sideways movement of the knee, seen only from the front; from
+# the side the same formula reads knee bend. Hip sag, the shin's forward angle
+# and the depth of a squat or push-up are seen only from the side. A check not
+# listed is measured from either view.
+CHECK_VIEW: dict[str, str] = {
+    "knee_valgus": "front",
+    "knee_forward": "side",
+    "hip_sag": "side",
+    "depth": "side",
+}
+
+
+def measurable_from(check_key: str, view: str) -> bool:
+    """Whether a check measures what it claims from this camera view."""
+    return CHECK_VIEW.get(check_key, view) == view
 
 
 def is_supported(check_key: str, exercise_slug: str) -> bool:

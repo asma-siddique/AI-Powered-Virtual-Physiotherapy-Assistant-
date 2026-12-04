@@ -31,6 +31,22 @@ const jointTriplets = <String, (String, String, String)>{
 /// The working joint whose angle is the "depth" of each exercise.
 const depthJoint = <String, String>{'push-ups': 'elbow', 'squats': 'knee'};
 
+/// The working joint's angle at the target depth: the elbow at a right angle
+/// at the bottom of a push-up, the knee at a right angle (thighs about
+/// parallel to the floor) at the bottom of a squat. Starting values, like the
+/// severity thresholds; not derived from REHAB24-6 or clinically reviewed.
+const depthTarget = <String, double>{'push-ups': 90, 'squats': 90};
+
+/// How many degrees a repetition stopped short of the target depth, from the
+/// lowest working-joint angle reached during it: 0 at or past the target.
+/// This is the value the template's "depth" thresholds are judged against.
+/// Null when the exercise has no depth target.
+double? depthShortfall(String exerciseSlug, double lowestAngle) {
+  final target = depthTarget[exerciseSlug];
+  if (target == null) return null;
+  return math.max(0.0, lowestAngle - target);
+}
+
 /// Everything measured in one frame. A null value means the landmarks it needs
 /// were not clearly in view.
 class FrameFeatures {
@@ -178,15 +194,18 @@ double? _kneeValgus(_Frame frame, String slug) {
 }
 
 double? _kneeForward(_Frame frame, String slug) {
-  (double, double)? best; // (knee angle, shin angle)
+  // The front leg: the knee higher in the picture. In a lunge the back knee
+  // drops towards the floor and can be the more bent one, its shin almost
+  // flat, so the more bent knee is not the front one.
+  (double, double)? best; // (knee height, shin angle)
   for (final side in _sides) {
-    final pts = frame.points(['${side}_hip', '${side}_knee', '${side}_ankle']);
+    final pts = frame.points(['${side}_knee', '${side}_ankle']);
     if (pts == null) continue;
-    final [hip, knee, ankle] = pts;
-    final kneeAngle = _angleAt(hip, knee, ankle);
+    final [knee, ankle] = pts;
     final shin = _fromVertical(ankle, knee);
-    if (kneeAngle == null || shin == null) continue;
-    if (best == null || kneeAngle < best.$1) best = (kneeAngle, shin);
+    if (shin == null) continue;
+    // y grows downwards: the smaller y is the higher knee.
+    if (best == null || knee.$2 < best.$1) best = (knee.$2, shin);
   }
   return best?.$2;
 }

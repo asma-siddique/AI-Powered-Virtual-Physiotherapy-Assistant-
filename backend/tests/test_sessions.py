@@ -29,6 +29,8 @@ def good_setup(**changes) -> dict:
         "brightness": 0.55,
         "held_ms": 1800,
         "visibility": dict.fromkeys(LEGS, 0.93),
+        # Facing the camera: shoulders wide against the trunk.
+        "shoulder_ratio": 0.7,
     }
     evidence.update(changes)
     return evidence
@@ -406,3 +408,163 @@ def test_only_patients_start_sessions(client, make, case, role):
 
     assert case.start(headers=headers).status_code == 403
     assert case.requirements(headers=headers).status_code == 403
+
+
+# --- Which way the patient faces (camera view) ----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ratio", "problems"),
+    [
+        (0.7, []),
+        (pose.FRONT_MIN_RATIO, []),
+        (0.5, ["facing"]),  # turned partly away
+        (0.05, ["facing"]),  # side-on to the camera
+        (None, ["facing"]),  # nothing said about it: never assumed
+    ],
+)
+def test_an_exercise_done_facing_the_camera_is_refused_side_on(client, db, case, ratio, problems):
+    response = case.start(good_setup(shoulder_ratio=ratio))
+
+    if problems:
+        assert response.status_code == 422
+        assert response.json()["detail"]["problems"] == problems
+        assert sessions(db) == []
+    else:
+        assert response.status_code == 201, response.text
+
+
+# --- How big and how central the body is (SCRUM-310) ----------------------------
+
+
+@pytest.mark.parametrize(
+    ("trunk", "problems"),
+    [
+        (0.23, []),  # about 3 m from a laptop camera
+        (pose.MIN_TRUNK_SIZE, []),
+        (0.14, ["too_far"]),  # about 5 m: angles too noisy to trust
+        (None, []),  # an app that does not send it is not refused for that
+    ],
+)
+def test_a_patient_too_far_from_the_camera_is_asked_to_come_closer(db, case, trunk, problems):
+    response = case.start(good_setup(trunk_size=trunk))
+
+    if problems:
+        assert response.status_code == 422
+        assert response.json()["detail"]["problems"] == problems
+        assert sessions(db) == []
+    else:
+        assert response.status_code == 201, response.text
+
+
+@pytest.mark.parametrize(
+    ("exercise", "offset", "problems"),
+    [
+        ("Squats", 0.03, []),
+        ("Squats", 0.10, ["off_centre"]),  # a squat filmed at a slant shows false knee valgus
+        ("Arm Abduction", 0.10, []),  # the same slant barely changes an arm's angle
+        ("Arm Abduction", 0.20, ["off_centre"]),
+    ],
+)
+def test_a_patient_off_to_one_side_is_asked_to_move_to_the_middle(
+    client, make, db, exercise, offset, problems
+):
+    case = Case(client, make, exercise=exercise)
+    required = case.requirements().json()
+    expected = pose.CENTRE_OFFSET_BY_EXERCISE.get(exercise.lower(), pose.MAX_CENTRE_OFFSET)
+    assert required["max_centre_offset"] == expected
+    assert required["min_trunk_size"] == pose.MIN_TRUNK_SIZE
+    landmarks = dict.fromkeys(required["required_landmarks"], 0.93)
+
+    response = case.start(good_setup(visibility=landmarks, centre_offset=offset))
+
+    if problems:
+        assert response.status_code == 422
+        assert response.json()["detail"]["problems"] == problems
+        assert sessions(db) == []
+    else:
+        assert response.status_code == 201, response.text
+
+
+def test_the_unreliable_setups_of_the_camera_study_do_not_pass():
+    """The setups docs/camera-setup-study.md found unreliable are the ones
+    the check refuses."""
+    from app import camera_study as study
+
+    # The check is made standing, before the first repetition.
+    standing = next(e for e in study.EXERCISES if e.slug == "arm-abduction")
+
+    def at(setup):
+        return study.study(standing, setup)[0]
+
+    assert at(study.Setup(distance=3.0)).trunk >= pose.MIN_TRUNK_SIZE  # a usual setup passes
+    assert at(study.Setup(distance=4.0)).trunk < pose.MIN_TRUNK_SIZE  # 4 m: too far
+    assert at(study.Setup(distance=5.0)).trunk < pose.MIN_TRUNK_SIZE
+    # 0.5 m aside at 3 m: fine for an arm, refused for a squat.
+    aside = at(study.Setup(off_centre=0.5)).centre_offset
+    assert pose.max_centre_offset("squats") < aside <= pose.max_centre_offset("arm-abduction")
+    assert at(study.Setup(off_centre=1.0)).centre_offset > pose.max_centre_offset("arm-abduction")
+
+
+def side_on(case, make):
+    """The patient's plan holds one exercise done side-on to the camera."""
+    lunge = make.exercise("Leg Lunge", camera_view="side")
+    case.plan = case.assign("Lunge plan", lunge)
+    return lunge
+
+
+def test_a_side_on_exercise_needs_the_near_side_of_each_joint_only(client, db, case, make):
+    side_on(case, make)
+    requirements = client.get(
+        f"/api/v1/patient/plan/items/{case.item_id}/precheck", headers=case.headers
+    ).json()
+    assert requirements["camera_view"] == "side"
+    assert (requirements["front_min_ratio"], requirements["side_max_ratio"]) == (
+        pose.FRONT_MIN_RATIO,
+        pose.SIDE_MAX_RATIO,
+    )
+    # The far leg is hidden behind the near one.
+    near_only = {name: (0.95 if name.startswith("left_") else 0.2) for name in LEGS}
+
+    response = case.start(good_setup(visibility=near_only, shoulder_ratio=0.05))
+
+    assert response.status_code == 201, response.text
+    stored = sessions(db)[0]
+    assert (stored.precheck["camera_view"], stored.precheck["shoulder_ratio"]) == ("side", 0.05)
+
+
+def test_a_side_on_exercise_still_needs_every_joint_on_one_side(client, db, case, make):
+    side_on(case, make)
+    # Neither knee is clearly in view.
+    hidden_knees = {name: (0.2 if "knee" in name else 0.95) for name in LEGS}
+
+    response = case.start(good_setup(visibility=hidden_knees, shoulder_ratio=0.05))
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["problems"] == ["landmark:left_knee", "landmark:right_knee"]
+
+
+def test_a_side_on_exercise_is_refused_when_the_patient_faces_the_camera(client, db, case, make):
+    side_on(case, make)
+
+    response = case.start(good_setup(shoulder_ratio=0.7))
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["problems"] == ["facing"]
+
+
+def test_the_shipped_exercises_say_which_way_to_face():
+    from tests.conftest import SEEDED_VIEWS
+
+    assert {slug: view for slug, (view, _) in SEEDED_VIEWS.items()} == {
+        "arm-abduction": "front",
+        "leg-abduction": "front",
+        "leg-lunge": "side",
+        "push-ups": "side",
+        "squats": "front",
+    }
+    instructions = {slug: words for slug, (_, words) in SEEDED_VIEWS.items()}
+    assert "facing the camera" in instructions["arm-abduction"]
+    assert instructions["leg-lunge"].startswith("Stand side-on to the camera.")
+    assert instructions["push-ups"].startswith("Set up side-on to the camera.")
+    assert instructions["squats"].startswith("Face the camera.")
