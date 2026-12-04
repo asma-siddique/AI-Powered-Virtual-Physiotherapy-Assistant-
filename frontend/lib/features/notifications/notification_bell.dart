@@ -20,6 +20,17 @@ const noticeBannerDuration = Duration(seconds: 6);
 /// scored low (backend app/notifications.py).
 const flaggedNoticeKind = 'session_flagged';
 
+/// Where opening [notice] goes. A plan change opens the plan with the
+/// exercise changed at that moment marked (SCRUM-429).
+String? noticeLink(AppNotification notice) {
+  final link = notice.link;
+  if (notice.kind != 'plan_updated' || link != '/patient/plan') return link;
+  return Uri(
+    path: link,
+    queryParameters: {'changed_at': notice.createdAt.toUtc().toIso8601String()},
+  ).toString();
+}
+
 /// Bell with an unread count. Checks for new notifications once a minute, which
 /// is how a plan change reaches a patient who already has the app open.
 class NotificationBell extends ConsumerStatefulWidget {
@@ -78,7 +89,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
             key: const Key('notice-banner-open'),
             label: 'View',
             onPressed: () {
-              final link = single?.link;
+              final link = single == null ? null : noticeLink(single);
               if (link != null && mounted) {
                 context.go(link);
               } else {
@@ -145,7 +156,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
           id: item.id,
           title: item.title,
           body: item.body,
-          link: item.link,
+          link: noticeLink(item),
         );
       }
       _banner(unreadArrived);
@@ -193,7 +204,8 @@ class _NotificationsDialogState extends ConsumerState<_NotificationsDialog> {
     final repository = ref.read(notificationsRepositoryProvider);
     if (item.isUnread) await _run(() => repository.markRead(item.id));
     // Close with the destination; the bell does the navigating.
-    if (mounted && item.link != null) Navigator.of(context).pop(item.link);
+    final link = noticeLink(item);
+    if (mounted && link != null) Navigator.of(context).pop(link);
   }
 
   /// Whether this device may show alerts, and the way to turn them on.

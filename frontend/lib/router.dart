@@ -160,7 +160,18 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       area(UserRole.patient, [
         page('/patient', const PatientHomePage()),
-        page('/patient/plan', const ExercisePlanPage()),
+        GoRoute(
+          path: '/patient/plan',
+          // ?changed_at=<time> marks the exercise changed then (SCRUM-429).
+          pageBuilder: (context, state) => shellPage(
+            state,
+            ExercisePlanPage(
+              changedAt: DateTime.tryParse(
+                state.uri.queryParameters['changed_at'] ?? '',
+              ),
+            ),
+          ),
+        ),
         page('/patient/history', const SessionHistoryPage()),
         page('/patient/progress', const ProgressPage()),
         page('/patient/chat', const PatientChatPage()),
