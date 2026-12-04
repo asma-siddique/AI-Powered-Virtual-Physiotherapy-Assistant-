@@ -31,6 +31,7 @@ import 'package:physioai/features/session/pose/pose_source.dart';
 import 'package:physioai/features/session/precheck.dart';
 import 'package:physioai/features/session/repetitions.dart';
 import 'package:physioai/features/session/session_records.dart';
+import 'package:physioai/features/session/session_tips.dart';
 import 'package:physioai/router.dart';
 import 'package:physioai/features/chat/chat_repository.dart';
 import 'package:physioai/features/feedback/feedback_repository.dart';
@@ -1367,6 +1368,7 @@ Future<FakeAuthRepository> pumpApp(
   TextFilePicker? picker,
   FakeVoiceCoach? voice,
   VoiceMuteStore? muteStore,
+  SessionTipsStore? tipsStore,
   FakeChatRepository? chat,
   FakeFeedbackRepository? feedback,
   FakeInsightsRepository? insights,
@@ -1424,6 +1426,11 @@ Future<FakeAuthRepository> pumpApp(
         ),
         voiceMuteStoreProvider.overrideWithValue(
           muteStore ?? InMemoryVoiceMuteStore(),
+        ),
+        // Unless a test is about them, every patient has already seen the
+        // first-session tips and goes straight to the camera check.
+        sessionTipsStoreProvider.overrideWithValue(
+          tipsStore ?? InMemorySessionTipsStore(everyoneHasSeen: true),
         ),
         if (models != null)
           scoringModelsRepositoryProvider.overrideWithValue(models),

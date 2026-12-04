@@ -11,6 +11,7 @@ import 'package:physioai/features/exercises/exercise_models.dart';
 import 'package:physioai/features/session/pose/pose_models.dart';
 import 'package:physioai/features/session/pose/pose_source.dart';
 import 'package:physioai/features/session/precheck.dart';
+import 'package:physioai/features/session/session_tips.dart';
 
 import 'auth_flow_test.dart';
 import 'plans_test.dart';
@@ -130,6 +131,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
   FakePatientRepository? patient,
   bool withCamera = true,
   VoiceMuteStore? muteStore,
+  SessionTipsStore? tipsStore,
 }) async {
   final fakeCamera = camera ?? FakeCamera();
   final repository =
@@ -149,6 +151,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
     patient: repository,
     camera: withCamera ? fakeCamera : null,
     muteStore: muteStore,
+    tipsStore: tipsStore,
   );
   await tester.tap(find.text('My Exercise Plan'));
   await tester.pumpAndSettle();

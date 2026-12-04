@@ -29,7 +29,7 @@ import 'features/feedback/feedback_pages.dart';
 import 'features/physio/patient_detail_page.dart';
 import 'features/physio/plan_builder_page.dart';
 import 'features/progress/progress_pages.dart';
-import 'features/session/session_screen.dart';
+import 'features/session/session_tips.dart';
 import 'features/physio/physio_pages.dart';
 import 'features/shell/page_widgets.dart';
 import 'features/shell/role_shell.dart';
@@ -153,8 +153,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Full screen: during a session nothing else competes for attention.
       GoRoute(
         path: '/patient/session/:itemId',
+        // The first-session tips come before the camera check (SCRUM-175).
         builder: (context, state) =>
-            SessionScreen(itemId: state.pathParameters['itemId']!),
+            SessionEntry(itemId: state.pathParameters['itemId']!),
       ),
       area(UserRole.patient, [
         page('/patient', const PatientHomePage()),
