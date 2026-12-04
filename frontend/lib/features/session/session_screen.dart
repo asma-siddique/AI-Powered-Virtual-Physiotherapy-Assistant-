@@ -142,6 +142,15 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   /// [_pause], which comes from the server.
   bool _manualPause = false;
 
+  /// After a safety pause is acknowledged, counting waits for a short
+  /// countdown and then for the patient to be back in view (SCRUM-245):
+  /// 3, 2, 1, then 0 while waiting to see them. Null when not getting ready.
+  int? _resumeIn;
+  Timer? _resumeTimer;
+
+  /// Seconds of the countdown after a safety pause.
+  static const resumeCountdown = 3;
+
   /// The session once it has ended, for the summary.
   ExerciseSession? _finished;
 
@@ -172,6 +181,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     _clock?.cancel();
     _retry?.cancel();
     _restTimer?.cancel();
+    _resumeTimer?.cancel();
     _slowStart?.cancel();
     _frames?.cancel();
     _requirements?.close();
@@ -246,6 +256,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
             );
     });
     _speakGuidance(frame);
+    if (_resumeIn == 0) _finishResume();
     if (_session == null &&
         tracker.ready &&
         !_starting &&
@@ -377,7 +388,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     // Between sets nothing is counted. The frame rate above is still
     // followed, so the first set after the rest is not mistaken for slow
     // tracking.
-    if (_restLeft != null || _manualPause) return;
+    if (_restLeft != null || _manualPause || _resumeIn != null) return;
     final draft = engine.add(frame, frame.timeMs - start);
     if (draft == null) return;
     _countedAt[draft] = DateTime.now();
@@ -416,6 +427,39 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     setState(() => _restLeft = null);
     final engine = _engine;
     if (engine != null) _narrator.restOver(engine.currentSet);
+  }
+
+  /// Starts the countdown that follows an acknowledged safety pause
+  /// (SCRUM-245). Call inside setState.
+  void _startResumeCountdown() {
+    _resumeTimer?.cancel();
+    _resumeIn = resumeCountdown;
+    _resumeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final left = (_resumeIn ?? 1) - 1;
+      setState(() => _resumeIn = left < 0 ? 0 : left);
+      if (left <= 0) {
+        _resumeTimer?.cancel();
+        _resumeTimer = null;
+        _finishResume();
+      }
+    });
+  }
+
+  /// Counting starts again once the countdown is over and the patient is
+  /// back in the camera's view, from the resting position.
+  void _finishResume() {
+    if (_resumeIn != 0 || !(_reading?.ok ?? false)) return;
+    _engine?.interrupt();
+    setState(() => _resumeIn = null);
+  }
+
+  /// Drops the countdown, because the session paused again or ended. Call
+  /// inside setState.
+  void _cancelResume() {
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    _resumeIn = null;
   }
 
   /// The patient pauses the session themselves (SCRUM-204).
@@ -489,6 +533,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
             // A RED repetition at the end of a set pauses instead of resting,
             // and the safety pause takes the place of the patient's own.
             _cancelRest();
+            _cancelResume();
             _manualPause = false;
             _pause = pause;
             _pauseError = null;
@@ -543,6 +588,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       _engine?.rewindToCount(current.totals.repetitions);
       setState(() {
         _cancelRest();
+        if (current.pause != null) _cancelResume();
         if (current.pause != null && _pause == null) _understood = false;
         _pause = current.pause;
         if (current.status != 'active' && current.status != 'paused') {
@@ -571,13 +617,15 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           );
       if (!mounted) return;
       // The next repetition is counted from the resting position, not from
-      // wherever the patient happens to be standing when they press the button.
+      // wherever the patient happens to be standing when they press the
+      // button, and only after a short countdown with them back in view.
       _engine?.interrupt();
       setState(() {
         _pause = null;
         _acknowledging = false;
         _understood = false;
         _lastStored = null;
+        _startResumeCountdown();
       });
       _narrator.resumed();
     } on ApiException catch (error) {
@@ -622,6 +670,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       setState(() {
         _ending = false;
         _cancelRest();
+        _cancelResume();
         _finished = ended;
       });
       _narrator.finished(ended);
@@ -815,6 +864,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               foreground: Colors.white,
               background: AppColors.severityRed,
               icon: Icons.pause_rounded,
+            )
+          else if (live && _resumeIn != null)
+            const Pill(
+              'Getting ready',
+              foreground: AppColors.primaryMint,
+              background: Color(0x2600BFA5),
+              icon: Icons.accessibility_new_rounded,
             )
           else if (live && _manualPause)
             Pill(
@@ -1318,6 +1374,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           ),
           const SizedBox(height: 16),
         ],
+        if (_resumeIn != null) ...[
+          _ResumeCard(
+            key: const Key('resume-countdown'),
+            secondsLeft: _resumeIn!,
+          ),
+          const SizedBox(height: 16),
+        ],
         if (counting) ...[
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -1524,7 +1587,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           ),
         ],
         const SizedBox(height: 20),
-        if (!done && !_manualPause) ...[
+        if (!done && !_manualPause && _resumeIn == null) ...[
           SecondaryButton(
             key: const Key('pause-session'),
             label: 'Pause',
@@ -2824,6 +2887,80 @@ class _Understood extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// After a safety pause: a countdown while the patient gets back into
+/// position, then a prompt to step into view if they are not (SCRUM-245).
+class _ResumeCard extends StatelessWidget {
+  const _ResumeCard({super.key, required this.secondsLeft});
+
+  /// 3, 2, 1; 0 once the countdown is over and the patient is not in view.
+  final int secondsLeft;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final waiting = secondsLeft == 0;
+    return Container(
+      padding: const EdgeInsets.all(AppTheme.paddingM),
+      decoration: BoxDecoration(
+        color: AppColors.primaryMint.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        border: Border.all(
+          color: AppColors.primaryMint.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 56,
+            child: waiting
+                ? const Icon(
+                    Icons.accessibility_new_rounded,
+                    size: 40,
+                    color: AppColors.primary,
+                  )
+                : Text(
+                    '$secondsLeft',
+                    key: const Key('resume-seconds'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 44,
+                      height: 1,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    waiting ? 'Step into view' : 'Get back into position',
+                    style: AppTheme.headingSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    waiting
+                        ? 'Counting starts again as soon as the camera can '
+                              'see you.'
+                        : 'Stand in your starting position. Counting starts '
+                              'again when the countdown ends.',
+                    style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

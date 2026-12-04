@@ -233,10 +233,12 @@ String textOf(WidgetTester tester, String key) =>
 Finder within(String key, String text) =>
     find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
 
-/// Ticks "I understand" on the safety pause, then resumes.
+/// Ticks "I understand" on the safety pause, resumes, and waits out the
+/// countdown before counting starts again (SCRUM-245).
 Future<void> acknowledgePause(WidgetTester tester) async {
   if (!resumeEnabled(tester)) await tapKey(tester, 'pause-understood');
   await tapKey(tester, 'acknowledge-pause');
+  await tester.pump(const Duration(seconds: 3));
 }
 
 bool resumeEnabled(WidgetTester tester) =>
@@ -1082,6 +1084,82 @@ void main() {
       }
       expect(find.byKey(const Key('prescription-done')), findsOneWidget);
       expect(find.byKey(const Key('pause-session')), findsNothing);
+    });
+  });
+
+  // SCRUM-245: after a safety pause, a countdown and the patient back in
+  // view before counting starts again.
+  group('Resuming after a safety pause', () {
+    /// A RED repetition, then "I understand" and Resume, without waiting.
+    Future<({FakeCamera camera, FakePatientRepository patient})>
+    pausedThenResumed(WidgetTester tester) async {
+      final opened = await startArmSession(tester);
+      await doRep(tester, opened.camera, lean: 25);
+      expect(find.byKey(const Key('safety-pause')), findsOneWidget);
+      await tapKey(tester, 'pause-understood');
+      await tapKey(tester, 'acknowledge-pause');
+      return opened;
+    }
+
+    testWidgets('counting waits for a countdown', (tester) async {
+      final opened = await pausedThenResumed(tester);
+
+      expect(find.byKey(const Key('safety-pause')), findsNothing);
+      expect(find.byKey(const Key('resume-countdown')), findsOneWidget);
+      expect(textOf(tester, 'resume-seconds'), '3');
+      expect(find.text('Getting ready'), findsOneWidget);
+
+      // A repetition during the countdown is not counted.
+      await doRep(tester, opened.camera);
+      expect(opened.patient.repetitionWrites, hasLength(1));
+
+      await tester.pump(const Duration(seconds: 1));
+      expect(textOf(tester, 'resume-seconds'), '2');
+      await tester.pump(const Duration(seconds: 2));
+      // She is in view, so counting starts again at once.
+      expect(find.byKey(const Key('resume-countdown')), findsNothing);
+      expect(find.text('Session in progress'), findsOneWidget);
+
+      await doRep(tester, opened.camera);
+      final next = opened.patient.repetitionWrites.last.repetition;
+      expect((next.setNumber, next.repNumber), (1, 2));
+    });
+
+    testWidgets('counting waits until the patient is back in view', (
+      tester,
+    ) async {
+      final opened = await pausedThenResumed(tester);
+      // She has walked out of the picture.
+      await see(tester, opened.camera, armFrame(_clock, hidden: arms.toSet()));
+      _clock += 100;
+
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.byKey(const Key('resume-countdown')), findsOneWidget);
+      expect(find.text('Step into view'), findsOneWidget);
+      expect(find.byKey(const Key('resume-seconds')), findsNothing);
+
+      // Back in view: counting starts again.
+      await see(tester, opened.camera, armFrame(_clock));
+      _clock += 100;
+      expect(find.byKey(const Key('resume-countdown')), findsNothing);
+      await doRep(tester, opened.camera);
+      expect(opened.patient.repetitionWrites, hasLength(2));
+    });
+
+    testWidgets('the session can be ended during the countdown', (
+      tester,
+    ) async {
+      final opened = await pausedThenResumed(tester);
+      expect(find.byKey(const Key('pause-session')), findsNothing);
+
+      await tapKey(tester, 'end-session');
+      await tapKey(tester, 'confirm-end-session');
+
+      expect(opened.patient.ended, ['session-1']);
+      expect(find.byKey(const Key('session-summary')), findsOneWidget);
+      // The countdown's timer went with it.
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.byKey(const Key('resume-countdown')), findsNothing);
     });
   });
 }
