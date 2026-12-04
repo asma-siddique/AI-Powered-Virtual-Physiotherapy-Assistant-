@@ -24,6 +24,7 @@ import 'package:physioai/features/auth/auth_models.dart';
 import 'package:physioai/features/auth/auth_repository.dart';
 import 'package:physioai/features/consent/consent_repository.dart';
 import 'package:physioai/features/exercises/exercise_models.dart';
+import 'package:physioai/features/notifications/notification_preferences.dart';
 import 'package:physioai/features/notifications/notifications_repository.dart';
 import 'package:physioai/features/patient/patient_repository.dart';
 import 'package:physioai/features/patient/reminders.dart';
@@ -1333,6 +1334,32 @@ class FakeConsentRepository implements ConsentRepository {
   }
 }
 
+/// The notification settings as the server would hold them (SCRUM-424).
+class FakeNotificationPreferencesRepository
+    implements NotificationPreferencesRepository {
+  final stored = <String, ChannelChoice>{};
+  final saves = <({String kind, ChannelChoice choice})>[];
+  ApiException? loadFailure;
+  ApiException? saveFailure;
+
+  /// While set, saves wait until it is completed.
+  Completer<void>? saveGate;
+
+  @override
+  Future<Map<String, ChannelChoice>> load() async {
+    if (loadFailure != null) throw loadFailure!;
+    return Map.of(stored);
+  }
+
+  @override
+  Future<ChannelChoice> save(String kind, ChannelChoice choice) async {
+    saves.add((kind: kind, choice: choice));
+    if (saveGate case final gate?) await gate.future;
+    if (saveFailure != null) throw saveFailure!;
+    return stored[kind] = choice;
+  }
+}
+
 /// Stands in for the device's voice: keeps what the app asked it to say.
 class FakeVoiceCoach implements VoiceCoach {
   final lines = <({String text, Urgency urgency, CoachTone? tone})>[];
@@ -1383,6 +1410,7 @@ Future<FakeAuthRepository> pumpApp(
   FakeVoiceCoach? voice,
   VoiceMuteStore? muteStore,
   SessionTipsStore? tipsStore,
+  FakeNotificationPreferencesRepository? preferences,
   FakeChatRepository? chat,
   FakeFeedbackRepository? feedback,
   FakeInsightsRepository? insights,
@@ -1447,6 +1475,9 @@ Future<FakeAuthRepository> pumpApp(
         // first-session tips and goes straight to the camera check.
         sessionTipsStoreProvider.overrideWithValue(
           tipsStore ?? InMemorySessionTipsStore(everyoneHasSeen: true),
+        ),
+        notificationPreferencesRepositoryProvider.overrideWithValue(
+          preferences ?? FakeNotificationPreferencesRepository(),
         ),
         if (models != null)
           scoringModelsRepositoryProvider.overrideWithValue(models),

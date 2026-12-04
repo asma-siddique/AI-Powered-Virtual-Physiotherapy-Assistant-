@@ -29,6 +29,7 @@ import 'features/feedback/feedback_pages.dart';
 import 'features/physio/patient_detail_page.dart';
 import 'features/physio/plan_builder_page.dart';
 import 'features/progress/progress_pages.dart';
+import 'features/notifications/notification_settings_page.dart';
 import 'features/session/session_tips.dart';
 import 'features/physio/physio_pages.dart';
 import 'features/shell/page_widgets.dart';
@@ -166,6 +167,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         page('/patient/feedback', const PatientFeedbackPage()),
         page('/patient/help', const PatientHelpPage()),
         page('/patient/security', const SecurityPage()),
+        page(
+          '/patient/notification-settings',
+          const NotificationSettingsPage(),
+        ),
       ]),
       area(UserRole.physiotherapist, [
         page('/physio', const PhysioDashboardPage()),
@@ -200,6 +205,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
         page('/physio/feedback', const StaffFeedbackPage(admin: false)),
         page('/physio/security', const SecurityPage()),
+        page('/physio/notification-settings', const NotificationSettingsPage()),
       ]),
       area(UserRole.admin, [
         page('/admin', const AdminOverviewPage()),
@@ -220,6 +226,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         page('/admin/data-stores', const DataStoresPage()),
         page('/admin/audit-log', const AdminAuditLogPage()),
         page('/admin/security', const SecurityPage()),
+        page('/admin/notification-settings', const NotificationSettingsPage()),
       ]),
     ],
   );
