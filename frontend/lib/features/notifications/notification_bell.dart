@@ -10,10 +10,15 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
 import '../auth/auth_controller.dart';
 import '../patient/patient_repository.dart';
+import '../physio/physio_repository.dart';
 import 'notifications_repository.dart';
 
 /// How long the banner for newly arrived notifications stays (SCRUM-428).
 const noticeBannerDuration = Duration(seconds: 6);
+
+/// The server's kind for a patient's session that was paused for safety or
+/// scored low (backend app/notifications.py).
+const flaggedNoticeKind = 'session_flagged';
 
 /// Bell with an unread count. Checks for new notifications once a minute, which
 /// is how a plan change reaches a patient who already has the app open.
@@ -121,6 +126,11 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
         (n) => n.kind == 'plan_assigned' || n.kind == 'plan_updated',
       )) {
         ref.invalidate(patientPlanProvider);
+      }
+      // A newly flagged session: the queue and the dashboard count are out
+      // of date (SCRUM-427).
+      if (arrived.any((n) => n.kind == flaggedNoticeKind)) {
+        ref.invalidate(flaggedSessionsProvider);
       }
       final unreadArrived = [
         for (final n in arrived)
@@ -338,6 +348,31 @@ class _NotificationTile extends StatelessWidget {
                           : FontWeight.w500,
                     ),
                   ),
+                  if (item.kind == flaggedNoticeKind) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      key: Key('notification-${item.id}-flagged'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Icon(
+                          Icons.flag_rounded,
+                          size: 16,
+                          color: AppColors.severityRed,
+                        ),
+                        SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            'Flagged session: needs your review',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.severityRed,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 2),
                   Text(
                     item.body,

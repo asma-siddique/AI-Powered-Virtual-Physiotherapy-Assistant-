@@ -25,6 +25,9 @@ class PhysioDashboardPage extends ConsumerWidget {
     final activeCodes = invites.valueOrNull
         ?.where((code) => code.isActive)
         .length;
+    // Refreshed by the bell when a flagged-session notice arrives
+    // (SCRUM-427).
+    final toReview = ref.watch(flaggedSessionsProvider('unreviewed'));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -47,6 +50,21 @@ class PhysioDashboardPage extends ConsumerWidget {
               value: activeCodes?.toString() ?? '-',
               label: 'Unused invite codes',
               accent: AppColors.primary,
+            ),
+            Semantics(
+              button: true,
+              label: 'Open flagged sessions',
+              child: InkWell(
+                key: const Key('flagged-count'),
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => context.go('/physio/flagged'),
+                child: StatCard(
+                  icon: Icons.flag_outlined,
+                  value: toReview.valueOrNull?.length.toString() ?? '-',
+                  label: 'Flagged sessions to review',
+                  accent: AppColors.severityRed,
+                ),
+              ),
             ),
           ],
         ),
