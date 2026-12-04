@@ -121,16 +121,19 @@ void main() {
     testWidgets('reads them on a phone without anything cut off', (
       tester,
     ) async {
-      await openSession(tester, tipsStore: InMemorySessionTipsStore());
-      tester.view.physicalSize = const Size(360, 740);
-      await tester.pumpAndSettle();
+      await openSession(
+        tester,
+        tipsStore: InMemorySessionTipsStore(),
+        size: const Size(360, 740),
+      );
 
-      expect(tester.takeException(), isNull);
       for (var i = 1; i < sessionTips.length; i++) {
         await tapKey(tester, 'tips-next');
-        expect(tester.takeException(), isNull);
       }
-      expect(find.byKey(const Key('tips-done')), findsOneWidget);
+      await tapKey(tester, 'tips-done');
+
+      // A layout that does not fit would have failed the test by now.
+      expect(atCameraCheck(), isTrue);
     });
   });
 

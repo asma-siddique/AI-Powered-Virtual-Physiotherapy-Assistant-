@@ -132,6 +132,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
   bool withCamera = true,
   VoiceMuteStore? muteStore,
   SessionTipsStore? tipsStore,
+  Size size = const Size(1400, 1100),
 }) async {
   final fakeCamera = camera ?? FakeCamera();
   final repository =
@@ -152,8 +153,13 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
     camera: withCamera ? fakeCamera : null,
     muteStore: muteStore,
     tipsStore: tipsStore,
+    size: size,
   );
-  await tester.tap(find.text('My Exercise Plan'));
+  // The sidebar on a wide screen, the bottom bar on a phone.
+  final sidebar = find.text('My Exercise Plan');
+  await tester.tap(
+    sidebar.evaluate().isNotEmpty ? sidebar : find.text('Exercises'),
+  );
   await tester.pumpAndSettle();
   await tapKey(tester, 'start-item-item-0');
   return (camera: fakeCamera, patient: repository);

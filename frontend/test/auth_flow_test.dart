@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -1133,6 +1134,9 @@ class FakePatientRepository implements PatientRepository {
   /// Every repetition the app tried to store, including retries.
   final repetitionWrites = <({String sessionId, RepetitionDraft repetition})>[];
   ApiException? repetitionFailure;
+
+  /// While set, replies to repetitions wait until it is completed.
+  Completer<void>? replyGate;
   final _storedRepetitions = <String, RecordedRepetition>{};
 
   /// What the server would hold: one repetition for each key it was sent.
@@ -1153,6 +1157,8 @@ class FakePatientRepository implements PatientRepository {
     required RepetitionDraft repetition,
   }) async {
     repetitionWrites.add((sessionId: sessionId, repetition: repetition));
+    // A slow connection: the reply waits until the test lets it through.
+    if (replyGate case final gate?) await gate.future;
     if (repetitionFailure != null) throw repetitionFailure!;
     // Like the server, a key seen before returns what was stored the first time.
     final key = '$sessionId/${repetition.clientKey}';
@@ -1373,8 +1379,10 @@ Future<FakeAuthRepository> pumpApp(
   FakeFeedbackRepository? feedback,
   FakeInsightsRepository? insights,
   FakeApplicationsRepository? applications,
+  // A desktop window unless a test says otherwise.
+  Size size = const Size(1400, 1100),
 }) async {
-  tester.view.physicalSize = const Size(1400, 1100);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final repository = auth ?? FakeAuthRepository();

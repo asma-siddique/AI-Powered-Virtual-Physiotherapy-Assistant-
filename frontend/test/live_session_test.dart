@@ -160,6 +160,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> startArmSession(
   FakePatientRepository? patient,
   int restSeconds = 30,
   VoiceMuteStore? muteStore,
+  Size size = const Size(1400, 1100),
 }) async {
   final repository = (patient ?? FakePatientRepository())
     ..plan = plan('Shoulder plan', [armAbduction])
@@ -180,6 +181,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> startArmSession(
     tester,
     patient: repository,
     muteStore: muteStore,
+    size: size,
   );
   await passCheck(tester, opened.camera);
   return opened;

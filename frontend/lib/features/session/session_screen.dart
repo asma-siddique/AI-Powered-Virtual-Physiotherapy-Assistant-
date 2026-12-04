@@ -783,127 +783,148 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final finished = _finished != null;
     final live = _session != null && !finished;
     final onLeave = _ending ? null : (live ? _end : _leave);
+    final bar = Row(
+      children: [
+        live
+            ? OutlinedButton.icon(
+                key: const Key('session-back'),
+                // Once a session is running, leaving means ending it.
+                onPressed: onLeave,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  foregroundColor: const Color(0xFFFF8A80),
+                  side: const BorderSide(color: Color(0xFFFF8A80), width: 1.5),
+                ),
+                icon: const Icon(Icons.stop_rounded, size: 18),
+                label: const Text('End'),
+              )
+            : TextButton.icon(
+                key: const Key('session-back'),
+                onPressed: onLeave,
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text('My plan'),
+              ),
+        SizedBox(width: narrow ? 8 : 16),
+        Expanded(
+          child: requirements == null || finished
+              ? const SizedBox.shrink()
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      requirements.exercise.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.headingMedium.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '${requirements.sets} sets × ${requirements.reps} reps  ·  '
+                      '${requirements.restSeconds == 0 ? 'no rest' : '${requirements.restSeconds}s rest'}  ·  '
+                      '${requirements.difficulty.label}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.bodyMedium.copyWith(
+                        color: Colors.white.withValues(alpha: 0.6),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        if (!finished && ref.watch(voiceCoachProvider).supported) ...[
+          const SizedBox(width: 4),
+          IconButton(
+            key: const Key('voice-toggle'),
+            onPressed: _toggleVoice,
+            color: Colors.white,
+            tooltip: ref.watch(voiceMutedProvider)
+                ? 'Turn the spoken coach on'
+                : 'Turn the spoken coach off',
+            icon: Icon(
+              ref.watch(voiceMutedProvider)
+                  ? Icons.volume_off_rounded
+                  : Icons.volume_up_rounded,
+            ),
+          ),
+        ],
+        if (!narrow) ...[
+          const SizedBox(width: 12),
+          _statusPill(live: live, finished: finished),
+        ],
+      ],
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 8 : 28, 10, narrow ? 8 : 28, 6),
-      child: Row(
-        children: [
-          live
-              ? OutlinedButton.icon(
-                  key: const Key('session-back'),
-                  // Once a session is running, leaving means ending it.
-                  onPressed: onLeave,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 42),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    foregroundColor: const Color(0xFFFF8A80),
-                    side: const BorderSide(
-                      color: Color(0xFFFF8A80),
-                      width: 1.5,
-                    ),
-                  ),
-                  icon: const Icon(Icons.stop_rounded, size: 18),
-                  label: const Text('End'),
-                )
-              : TextButton.icon(
-                  key: const Key('session-back'),
-                  onPressed: onLeave,
-                  style: TextButton.styleFrom(foregroundColor: Colors.white),
-                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                  label: const Text('My plan'),
-                ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: requirements == null || finished
-                ? const SizedBox.shrink()
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        requirements.exercise.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTheme.headingMedium.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        '${requirements.sets} sets × ${requirements.reps} reps  ·  '
-                        '${requirements.restSeconds == 0 ? 'no rest' : '${requirements.restSeconds}s rest'}  ·  '
-                        '${requirements.difficulty.label}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTheme.bodyMedium.copyWith(
-                          color: Colors.white.withValues(alpha: 0.6),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
-          if (!finished && ref.watch(voiceCoachProvider).supported) ...[
-            const SizedBox(width: 4),
-            IconButton(
-              key: const Key('voice-toggle'),
-              onPressed: _toggleVoice,
-              color: Colors.white,
-              tooltip: ref.watch(voiceMutedProvider)
-                  ? 'Turn the spoken coach on'
-                  : 'Turn the spoken coach off',
-              icon: Icon(
-                ref.watch(voiceMutedProvider)
-                    ? Icons.volume_off_rounded
-                    : Icons.volume_up_rounded,
-              ),
-            ),
-          ],
-          const SizedBox(width: 12),
-          if (finished)
-            const Pill.success('Session complete', icon: Icons.check_rounded)
-          else if (live && _pause != null)
-            const Pill(
-              'Session paused',
-              foreground: Colors.white,
-              background: AppColors.severityRed,
-              icon: Icons.pause_rounded,
+      child: narrow
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                bar,
+                const SizedBox(height: 6),
+                _statusPill(live: live, finished: finished),
+              ],
             )
-          else if (live && _resumeIn != null)
-            const Pill(
-              'Getting ready',
-              foreground: AppColors.primaryMint,
-              background: Color(0x2600BFA5),
-              icon: Icons.accessibility_new_rounded,
-            )
-          else if (live && _manualPause)
-            Pill(
-              'Paused',
-              foreground: Colors.white,
-              background: Colors.white.withValues(alpha: 0.18),
-              icon: Icons.pause_circle_outline_rounded,
-            )
-          else if (live && _restLeft != null)
-            const Pill(
-              'Resting',
-              foreground: AppColors.primaryMint,
-              background: Color(0x2600BFA5),
-              icon: Icons.self_improvement_rounded,
-            )
-          else if (live)
-            const Pill(
-              'Session in progress',
-              foreground: AppColors.primaryMint,
-              background: Color(0x2600BFA5),
-              icon: Icons.circle,
-            )
-          else
-            Pill(
-              'Camera check',
-              foreground: Colors.white.withValues(alpha: 0.85),
-              background: Colors.white.withValues(alpha: 0.1),
-              icon: Icons.videocam_outlined,
-            ),
-        ],
-      ),
+          : bar,
+    );
+  }
+
+  /// Where the session stands, beside the title on a wide screen and on a
+  /// line of its own under it on a phone.
+  Widget _statusPill({required bool live, required bool finished}) {
+    if (finished) {
+      return const Pill.success('Session complete', icon: Icons.check_rounded);
+    }
+    if (live && _pause != null) {
+      return const Pill(
+        'Session paused',
+        foreground: Colors.white,
+        background: AppColors.severityRed,
+        icon: Icons.pause_rounded,
+      );
+    }
+    if (live && _resumeIn != null) {
+      return const Pill(
+        'Getting ready',
+        foreground: AppColors.primaryMint,
+        background: Color(0x2600BFA5),
+        icon: Icons.accessibility_new_rounded,
+      );
+    }
+    if (live && _manualPause) {
+      return Pill(
+        'Paused',
+        foreground: Colors.white,
+        background: Colors.white.withValues(alpha: 0.18),
+        icon: Icons.pause_circle_outline_rounded,
+      );
+    }
+    if (live && _restLeft != null) {
+      return const Pill(
+        'Resting',
+        foreground: AppColors.primaryMint,
+        background: Color(0x2600BFA5),
+        icon: Icons.self_improvement_rounded,
+      );
+    }
+    if (live) {
+      return const Pill(
+        'Session in progress',
+        foreground: AppColors.primaryMint,
+        background: Color(0x2600BFA5),
+        icon: Icons.circle,
+      );
+    }
+    return Pill(
+      'Camera check',
+      foreground: Colors.white.withValues(alpha: 0.85),
+      background: Colors.white.withValues(alpha: 0.1),
+      icon: Icons.videocam_outlined,
     );
   }
 
@@ -1105,7 +1126,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                         left: 14,
                         top: 14,
                         right: 14,
-                        child: Row(
+                        // Side by side when they fit, else one under the other.
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             if (live) ...[
                               _HudChip(
@@ -1152,7 +1177,6 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                                   ],
                                 ),
                               ),
-                            const Spacer(),
                             _HudChip(
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -2388,57 +2412,68 @@ class _PauseVeil extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Pulse(
-                        child: Container(
-                          width: 80,
-                          height: 80,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AppColors.severityRed.withValues(
-                              alpha: 0.12,
-                            ),
-                            border: Border.all(
-                              color: AppColors.severityRed,
-                              width: 3,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppColors.severityRed.withValues(
-                                  alpha: 0.5,
+                  // Scrolls rather than spilling over when the camera
+                  // area is short, as on a phone.
+                  child: LayoutBuilder(
+                    builder: (context, box) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: box.maxHeight),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Pulse(
+                              child: Container(
+                                width: 80,
+                                height: 80,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: AppColors.severityRed.withValues(
+                                    alpha: 0.12,
+                                  ),
+                                  border: Border.all(
+                                    color: AppColors.severityRed,
+                                    width: 3,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: AppColors.severityRed.withValues(
+                                        alpha: 0.5,
+                                      ),
+                                      blurRadius: 30,
+                                    ),
+                                  ],
                                 ),
-                                blurRadius: 30,
+                                child: const Icon(
+                                  Icons.warning_rounded,
+                                  color: Color(0xFFFF5252),
+                                  size: 40,
+                                ),
                               ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.warning_rounded,
-                            color: Color(0xFFFF5252),
-                            size: 40,
-                          ),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Movement stopped',
+                              style: AppTheme.headingLarge.copyWith(
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                              ),
+                              child: Text(
+                                'Return to your starting position and read the guidance.',
+                                textAlign: TextAlign.center,
+                                style: AppTheme.bodyMedium.copyWith(
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Movement stopped',
-                        style: AppTheme.headingLarge.copyWith(
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Text(
-                          'Return to your starting position and read the guidance.',
-                          textAlign: TextAlign.center,
-                          style: AppTheme.bodyMedium.copyWith(
-                            color: Colors.white70,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 Expanded(
@@ -2633,10 +2668,12 @@ class _AmberFeedback extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          'FORM CORRECTION',
-                          style: AppTheme.labelBold.copyWith(
-                            color: AppColors.severityAmber,
+                        Flexible(
+                          child: Text(
+                            'FORM CORRECTION',
+                            style: AppTheme.labelBold.copyWith(
+                              color: AppColors.severityAmber,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
@@ -2794,11 +2831,13 @@ class _CompareBox extends StatelessWidget {
               children: [
                 Icon(icon, size: 14, color: Colors.white),
                 const SizedBox(width: 4),
-                Text(
-                  label,
-                  style: AppTheme.labelBold.copyWith(
-                    color: Colors.white,
-                    letterSpacing: 0.4,
+                Flexible(
+                  child: Text(
+                    label,
+                    style: AppTheme.labelBold.copyWith(
+                      color: Colors.white,
+                      letterSpacing: 0.4,
+                    ),
                   ),
                 ),
               ],
