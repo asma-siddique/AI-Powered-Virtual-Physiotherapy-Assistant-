@@ -171,6 +171,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       ref.read(voiceCoachProvider),
       muted: () => ref.read(voiceMutedProvider),
     );
+    // Nothing from elsewhere in the app may cover the session, least of
+    // all its safety feedback (SCRUM-428): notices wait until it is over.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    });
     _requirements = ref.listenManual(
       precheckRequirementsProvider(widget.itemId),
       (_, next) {

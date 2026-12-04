@@ -8,8 +8,12 @@ import '../../core/alerts/desktop_alerts.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
+import '../auth/auth_controller.dart';
 import '../patient/patient_repository.dart';
 import 'notifications_repository.dart';
+
+/// How long the banner for newly arrived notifications stays (SCRUM-428).
+const noticeBannerDuration = Duration(seconds: 6);
 
 /// Bell with an unread count. Checks for new notifications once a minute, which
 /// is how a plan change reaches a patient who already has the app open.
@@ -44,6 +48,43 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
     super.dispose();
   }
 
+  /// A brief banner in the app for what has just arrived (SCRUM-428).
+  void _banner(List<AppNotification> arrived) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final single = arrived.length == 1 ? arrived.single : null;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          key: const Key('notice-banner'),
+          behavior: SnackBarBehavior.floating,
+          duration: noticeBannerDuration,
+          // Brief even with its View button; the bell keeps the notice.
+          persist: false,
+          content: Text(
+            single == null
+                ? '${arrived.length} new notifications'
+                : '${single.title}: ${single.body}',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          action: SnackBarAction(
+            key: const Key('notice-banner-open'),
+            label: 'View',
+            onPressed: () {
+              final link = single?.link;
+              if (link != null && mounted) {
+                context.go(link);
+              } else {
+                _open();
+              }
+            },
+          ),
+        ),
+      );
+  }
+
   Future<void> _open() async {
     ref.invalidate(notificationsProvider);
     final link = await showDialog<String>(
@@ -55,37 +96,49 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
 
   @override
   Widget build(BuildContext context) {
-    // A newly arrived plan notice means the plan on screen may be out of date.
     ref.listen(notificationsProvider, (previous, next) {
-      final seen = {
-        for (final n in previous?.valueOrNull?.items ?? const []) n.id,
+      final feed = next.valueOrNull;
+      if (feed == null) return;
+      // What this person's app already knew about, kept while the app is
+      // open and not only while this bell is: the bell is not on screen
+      // during a live session, so what arrived then is news afterwards
+      // (SCRUM-428).
+      final userId = ref.read(currentUserProvider)?.account.id ?? '';
+      final known = ref.read(knownNoticesProvider(userId));
+      ref.read(knownNoticesProvider(userId).notifier).state = {
+        ...?known,
+        for (final n in feed.items) n.id,
       };
-      final arrived = (next.valueOrNull?.items ?? const <AppNotification>[])
-          .where(
-            (n) =>
-                !seen.contains(n.id) &&
-                (n.kind == 'plan_assigned' || n.kind == 'plan_updated'),
-          );
-      if (previous?.valueOrNull != null && arrived.isNotEmpty) {
+      // What was already there when the app opened is not news.
+      if (known == null) return;
+      final arrived = [
+        for (final n in feed.items)
+          if (!known.contains(n.id)) n,
+      ];
+      // A newly arrived plan notice means the plan on screen may be out of
+      // date.
+      if (arrived.any(
+        (n) => n.kind == 'plan_assigned' || n.kind == 'plan_updated',
+      )) {
         ref.invalidate(patientPlanProvider);
       }
+      final unreadArrived = [
+        for (final n in arrived)
+          if (n.isUnread) n,
+      ];
+      if (unreadArrived.isEmpty) return;
       // Anything new and unread is also shown by the device itself, so a
-      // reminder or a flagged session is noticed from another tab. Not on
-      // the first load: those are not news.
-      if (previous?.valueOrNull != null) {
-        final alerts = ref.read(desktopAlertsProvider);
-        for (final item
-            in next.valueOrNull?.items ?? const <AppNotification>[]) {
-          if (item.isUnread && !seen.contains(item.id)) {
-            alerts.show(
-              id: item.id,
-              title: item.title,
-              body: item.body,
-              link: item.link,
-            );
-          }
-        }
+      // reminder or a flagged session is noticed from another tab.
+      final alerts = ref.read(desktopAlertsProvider);
+      for (final item in unreadArrived) {
+        alerts.show(
+          id: item.id,
+          title: item.title,
+          body: item.body,
+          link: item.link,
+        );
       }
+      _banner(unreadArrived);
     });
 
     final unread =
