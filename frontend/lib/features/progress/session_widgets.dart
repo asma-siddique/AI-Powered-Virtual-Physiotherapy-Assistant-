@@ -7,6 +7,7 @@ import '../../core/api/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/hologram/holo_figure.dart';
+import '../session/improvements.dart';
 import '../session/repetitions.dart';
 import '../session/session_records.dart';
 
@@ -576,6 +577,17 @@ class _SessionDetailDialogState extends State<_SessionDetailDialog> {
                 ),
                 const SizedBox(height: 12),
                 TierBreakdown(totals: session.totals),
+                if (session.repetitions.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  WhatToImprove(
+                    key: const Key('detail-improve'),
+                    improvements: whatToImprove([
+                      for (final repetition in session.repetitions)
+                        repetition.feedback,
+                    ]),
+                    repetitions: session.repetitions.length,
+                  ),
+                ],
                 if (session.painBefore != null ||
                     session.painAfter != null) ...[
                   const SizedBox(height: 12),

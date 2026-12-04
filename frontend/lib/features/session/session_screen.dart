@@ -16,6 +16,7 @@ import '../../core/widgets/hologram/holo_figure.dart';
 import '../../core/widgets/ui_components.dart';
 import '../patient/patient_repository.dart';
 import '../shell/page_widgets.dart';
+import 'improvements.dart';
 import 'live_session.dart';
 import 'narrator.dart';
 import 'tracking_rate.dart';
@@ -130,6 +131,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   /// How the server classified each stored repetition, by set and number,
   /// for the row of dots under the counter.
   final _tiers = <(int, int), FeedbackTier>{};
+
+  /// Every repetition the server stored in this session, by id, for the
+  /// summary's "What to improve" (SCRUM-284).
+  final _stored = <String, RecordedRepetition>{};
 
   /// Seconds left of the rest between two sets, or null when the patient is
   /// not resting (SCRUM-173). Nothing is counted while it runs.
@@ -522,6 +527,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           _lastStored = stored;
           _saveProblem = null;
           _tiers[(stored.setNumber, stored.repNumber)] = stored.tier;
+          _stored[stored.id] = stored;
           final pause = stored.pause;
           if (pause != null) {
             // Anything counted after the RED repetition happened while the
@@ -2101,6 +2107,19 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                           ],
                         ),
                       ),
+                      if (totals.repetitions > 0) ...[
+                        const SizedBox(height: 14),
+                        PhysioCard(
+                          child: WhatToImprove(
+                            key: const Key('summary-improve'),
+                            improvements: whatToImprove([
+                              for (final stored in _stored.values)
+                                stored.feedback,
+                            ]),
+                            repetitions: totals.repetitions,
+                          ),
+                        ),
+                      ],
                       if (points.length >= 2) ...[
                         const SizedBox(height: 14),
                         PhysioCard(
