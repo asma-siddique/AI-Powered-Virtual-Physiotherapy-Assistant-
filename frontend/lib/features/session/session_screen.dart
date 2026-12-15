@@ -21,6 +21,7 @@ import 'live_session.dart';
 import 'narrator.dart';
 import 'tracking_rate.dart';
 import 'pain.dart';
+import 'pose/display_smoother.dart';
 import 'pose/pose_models.dart';
 import 'pose/pose_source.dart';
 import 'precheck.dart';
@@ -60,6 +61,19 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   PrecheckTracker? _tracker;
   PoseFrame? _frame;
+
+  /// The latest camera frame, for the skeleton over the picture: it alone
+  /// redraws on every frame. The rest of the screen redraws only when what it
+  /// shows changes ([_shown]), because on the web the page is drawn on the
+  /// same thread the pose model runs on, and redrawing all of it for every
+  /// frame halved how many frames could be tracked.
+  final _frames$ = ValueNotifier<PoseFrame?>(null);
+
+  /// Steadies only the skeleton drawn on screen (pose/display_smoother.dart).
+  final _display = DisplaySmoother();
+
+  /// What the screen showed at its last redraw during a session.
+  Object? _shown;
   SetupReading? _reading;
   CameraException? _cameraProblem;
   bool _cameraOn = false;
@@ -198,6 +212,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     _narrator.silence();
     // Letting go of the camera is what switches it off.
     _cameraHold.close();
+    _frames$.dispose();
     super.dispose();
   }
 
@@ -235,6 +250,17 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     }
     if (!mounted || attempt != _cameraAttempt) return;
     _slowStart?.cancel();
+    // Only a started camera knows its picture's shape. The check judges
+    // facing, distance and centring with it, so a 16:9 webcam judged as
+    // 4:3 read shoulders 25% narrower and told the patient to turn to the
+    // camera forever. No frame has arrived yet, so nothing is lost.
+    final tracker = _tracker;
+    if (tracker != null && tracker.aspectRatio != _source.aspectRatio) {
+      _tracker = PrecheckTracker(
+        tracker.requirements,
+        aspectRatio: _source.aspectRatio,
+      );
+    }
     setState(() {
       _cameraOn = true;
       _cameraSlow = false;
@@ -253,18 +279,26 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final tracker = _tracker;
     if (tracker == null || !mounted) return;
     if (_session != null) _follow(frame);
-    setState(() {
-      _frame = frame;
-      // During the session the same judgment only reports whether the
-      // patient is still in view; the hold is not restarted.
-      _reading = _session == null
-          ? tracker.add(frame)
-          : judgeSetup(
-              frame,
-              tracker.requirements,
-              aspectRatio: _source.aspectRatio,
-            );
-    });
+    // During the session the same judgment only reports whether the
+    // patient is still in view; the hold is not restarted.
+    final reading = _session == null
+        ? tracker.add(frame)
+        : judgeSetup(
+            frame,
+            tracker.requirements,
+            aspectRatio: _source.aspectRatio,
+          );
+    _frame = frame;
+    _frames$.value = _display.smooth(frame);
+    final shown = _shownOf(reading);
+    // The camera check shows its hold filling up, so it redraws every frame;
+    // it lasts seconds. During the session only a change on screen does.
+    if (_session == null || shown != _shown) {
+      _shown = shown;
+      setState(() => _reading = reading);
+    } else {
+      _reading = reading;
+    }
     _speakGuidance(frame);
     if (_resumeIn == 0) _finishResume();
     if (_session == null &&
@@ -273,6 +307,24 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         _startError == null) {
       _start();
     }
+  }
+
+  /// Everything the screen shows that a camera frame can change, apart from
+  /// the skeleton: whether the patient is in view and what they are told,
+  /// and the count.
+  Object _shownOf(SetupReading reading) {
+    final engine = _engine;
+    return (
+      reading.ok,
+      reading.bodyOk,
+      reading.personSeen,
+      reading.guidance,
+      engine?.canCount,
+      engine?.counted,
+      engine?.repsInSet,
+      engine?.currentSet,
+      engine?.prescriptionDone,
+    );
   }
 
   /// Says where to stand: all through the camera check, and during the
@@ -1119,20 +1171,29 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                         ),
                       ),
                       if (!live) _GhostGuide(found: _reading?.bodyOk ?? false),
-                      if (_frame != null)
-                        CustomPaint(
-                          key: const Key('pose-overlay'),
-                          painter: _SkeletonPainter(
-                            frame: _frame!,
-                            required: requirements.requiredLandmarks.toSet(),
-                            minVisibility: requirements.minVisibility,
-                            color: paused
-                                ? const Color(0xFFFF6E6E)
-                                : live && !inView
-                                ? const Color(0xFFFFB74D)
-                                : AppColors.primaryMint,
-                          ),
+                      // The only part redrawn on every camera frame.
+                      RepaintBoundary(
+                        child: ValueListenableBuilder<PoseFrame?>(
+                          valueListenable: _frames$,
+                          builder: (context, frame, _) => frame == null
+                              ? const SizedBox.expand()
+                              : CustomPaint(
+                                  key: const Key('pose-overlay'),
+                                  size: Size.infinite,
+                                  painter: _SkeletonPainter(
+                                    frame: frame,
+                                    required: requirements.requiredLandmarks
+                                        .toSet(),
+                                    minVisibility: requirements.minVisibility,
+                                    color: paused
+                                        ? const Color(0xFFFF6E6E)
+                                        : live && !inView
+                                        ? const Color(0xFFFFB74D)
+                                        : AppColors.primaryMint,
+                                  ),
+                                ),
                         ),
+                      ),
                       Positioned(
                         left: 14,
                         top: 14,
@@ -2288,20 +2349,17 @@ class _HudChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(100),
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0x800D1F2D),
-            borderRadius: BorderRadius.circular(100),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-          ),
-          child: child,
-        ),
+    // A solid tint, not a background blur: these sit over the live camera
+    // picture, and blurring what is under them on every frame cost more than
+    // the pose model itself.
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xB30D1F2D),
+        borderRadius: BorderRadius.circular(100),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
       ),
+      child: child,
     );
   }
 }
@@ -3582,11 +3640,16 @@ class _SkeletonPainter extends CustomPainter {
       return Offset(point.x * size.width, point.y * size.height);
     }
 
+    // The glow is two wide translucent strokes, not a blur: a blur on every
+    // bone, redrawn for every camera frame, is costly in the browser.
+    final halo = Paint()
+      ..color = color.withValues(alpha: 0.16)
+      ..strokeWidth = 16
+      ..strokeCap = StrokeCap.round;
     final glow = Paint()
-      ..color = color.withValues(alpha: 0.45)
-      ..strokeWidth = 12
-      ..strokeCap = StrokeCap.round
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
+      ..color = color.withValues(alpha: 0.32)
+      ..strokeWidth = 9
+      ..strokeCap = StrokeCap.round;
     final core = Paint()
       ..strokeWidth = 4
       ..strokeCap = StrokeCap.round;
@@ -3594,6 +3657,7 @@ class _SkeletonPainter extends CustomPainter {
       final a = at(from);
       final b = at(to);
       if (a == null || b == null) continue;
+      canvas.drawLine(a, b, halo);
       canvas.drawLine(a, b, glow);
       core.shader = ui.Gradient.linear(a, b, [
         Colors.white,
@@ -3612,10 +3676,9 @@ class _SkeletonPainter extends CustomPainter {
         nose,
         radius,
         Paint()
-          ..color = color.withValues(alpha: 0.4)
+          ..color = color.withValues(alpha: 0.28)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 8
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+          ..strokeWidth = 9,
       );
       canvas.drawCircle(
         nose,
@@ -3656,10 +3719,13 @@ class _SkeletonPainter extends CustomPainter {
       }
       canvas.drawCircle(
         point,
-        13,
-        Paint()
-          ..color = color.withValues(alpha: 0.45)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+        15,
+        Paint()..color = color.withValues(alpha: 0.16),
+      );
+      canvas.drawCircle(
+        point,
+        11.5,
+        Paint()..color = color.withValues(alpha: 0.3),
       );
       canvas.drawCircle(point, 8, Paint()..color = Colors.white);
       canvas.drawCircle(point, 5.5, Paint()..color = color);

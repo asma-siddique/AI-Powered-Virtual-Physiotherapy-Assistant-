@@ -191,10 +191,16 @@ class LiveSessionEngine {
       minVisibility: minVisibility,
     );
     final profile = counter.profile;
-    final angle = profile.signal(
-      features.jointAngles['left_${profile.joint}'],
-      features.jointAngles['right_${profile.joint}'],
-    );
+    final angle = profile.joint == thighsJoint
+        ? thighSpread(
+            frame.landmarks,
+            aspectRatio: aspectRatio,
+            minVisibility: minVisibility,
+          )
+        : profile.signal(
+            features.jointAngles['left_${profile.joint}'],
+            features.jointAngles['right_${profile.joint}'],
+          );
     final wasInRep = counter.inRep;
     final rep = counter.add(sessionMs, angle);
     final measuring = counter.inRep || rep != null;

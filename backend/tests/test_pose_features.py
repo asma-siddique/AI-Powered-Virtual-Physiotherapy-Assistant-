@@ -116,10 +116,10 @@ def test_depth_is_how_far_the_lowest_point_stayed_short_of_the_target():
 
 
 def test_the_camera_check_asks_for_what_depth_is_measured_on():
-    # A push-up's depth is its elbow angle, so the wrists have to be in view
-    # even though Push-ups does not name the wrist as a target joint.
+    # A push-up is counted by its elbow angle, so its wrists are always in
+    # view, with or without the depth check.
     push_ups = ["shoulder", "elbow", "hip", "knee", "ankle"]
-    assert "left_wrist" not in pose.required_landmarks(push_ups, ["hip_sag"], "push-ups")
+    assert {"left_wrist", "right_wrist"} <= set(pose.required_landmarks(push_ups, ["hip_sag"], "push-ups"))
     with_depth = pose.required_landmarks(push_ups, ["hip_sag", "depth"], "push-ups")
     assert {"left_wrist", "right_wrist"} <= set(with_depth)
     # A squat's depth is its knee angle: nothing beyond the legs it already needs.

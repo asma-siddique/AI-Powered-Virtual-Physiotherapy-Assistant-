@@ -85,15 +85,20 @@ PoseFrame frame(
 /// A camera the test controls. Like the real one, it cannot show anything
 /// once it has been switched off.
 class FakeCamera implements PoseSource {
-  FakeCamera({this.problem});
+  FakeCamera({this.problem, this.pictureAspect = 4 / 3});
 
   CameraException? problem;
   int starts = 0;
   bool stopped = false;
   final _frames = StreamController<PoseFrame>.broadcast(sync: true);
 
+  /// The shape of the picture this camera gives. Like the real one, it is
+  /// only known once the camera has started; before that, 4:3 is assumed.
+  final double pictureAspect;
+  double _aspect = 4 / 3;
+
   @override
-  double get aspectRatio => 4 / 3;
+  double get aspectRatio => _aspect;
 
   @override
   Stream<PoseFrame> get frames => _frames.stream;
@@ -106,6 +111,7 @@ class FakeCamera implements PoseSource {
   Future<void> start() async {
     starts++;
     if (problem != null) throw problem!;
+    _aspect = pictureAspect;
   }
 
   /// Like the real camera: once stopped, it closes its frames and nothing it
@@ -228,28 +234,33 @@ void main() {
             hidden: {'left_knee', 'right_knee', 'left_ankle', 'right_ankle'},
           ),
         ),
-        'Step back so your legs are visible.',
+        'Your knees and ankles are not visible. Please adjust your camera or step back a little.',
       );
       expect(
         advice(frame(0, hidden: {'left_ankle', 'right_ankle'})),
-        'Step back so your feet are visible.',
+        'Your ankles are not visible. Please adjust your camera or step back a little.',
       );
-      expect(
-        advice(frame(0, hidden: {'left_shoulder', 'right_shoulder'})),
-        contains('shoulders are visible'),
-      );
+      // Each missing part is named, one side or both: never "your whole
+      // body" when only some of it is needed.
       expect(
         advice(frame(0, hidden: {'left_hip', 'left_knee', 'left_ankle'})),
-        'Move a little to your right so your whole body is in view.',
+        'Your left hip, left knee and left ankle are not visible. Please adjust your camera or step back a little.',
       );
       expect(
-        advice(frame(0, hidden: {'right_shoulder', 'right_ankle'})),
-        'Move a little to your left so your whole body is in view.',
+        advice(frame(0, hidden: {'right_knee', 'right_ankle'})),
+        'Your right knee and right ankle are not visible. Please adjust your camera or step back a little.',
       );
       expect(
-        advice(frame(0, hidden: {'left_shoulder', 'right_ankle'})),
-        contains('whole body fits'),
+        advice(frame(0, hidden: {'right_ankle'})),
+        'Your right ankle is not visible. Please adjust your camera or step back a little.',
       );
+      for (final hidden in [
+        {'left_hip'},
+        {'left_knee', 'right_ankle'},
+        {'left_hip', 'right_hip', 'left_knee'},
+      ]) {
+        expect(advice(frame(0, hidden: hidden)), isNot(contains('whole body')));
+      }
     });
 
     test('poor light is reported before anything about the body', () {
@@ -280,7 +291,7 @@ void main() {
           frame(0, hidden: {'left_wrist', 'right_wrist'}),
           arms,
         ).guidance,
-        'Step back so your arms stay in view.',
+        'Your wrists are not visible. Please adjust your camera or step back a little.',
       );
       // Legs out of view are fine for it.
       expect(
@@ -298,12 +309,13 @@ void main() {
       expect(tracker.progress, closeTo(800 / 1500, 0.001));
 
       tracker.add(frame(900, hidden: {'left_knee'}));
+      tracker.add(frame(1500, hidden: {'left_knee'}));
       expect(tracker.progress, 0);
 
-      tracker.add(frame(1000, brightness: 0.7));
-      tracker.add(frame(1700, brightness: 0.45, visibility: 0.75));
+      tracker.add(frame(1600, brightness: 0.7));
+      tracker.add(frame(2300, brightness: 0.45, visibility: 0.75));
       expect(tracker.ready, isFalse);
-      tracker.add(frame(2500, brightness: 0.6));
+      tracker.add(frame(3100, brightness: 0.6));
       expect(tracker.ready, isTrue);
 
       final evidence = tracker.evidence();
@@ -311,6 +323,21 @@ void main() {
       expect(evidence['brightness'], 0.45);
       expect(evidence['visibility'], {for (final name in legs) name: 0.75});
       expect(evidence.containsKey('passed'), isFalse);
+    });
+
+    test('a joint flickering out of view for a moment pauses the hold '
+        'without restarting it, and adds nothing to the evidence', () {
+      final tracker = PrecheckTracker(requirements);
+      tracker.add(frame(0, brightness: 0.7));
+      tracker.add(frame(700, brightness: 0.7));
+      tracker.add(frame(800, hidden: {'left_knee'}, brightness: 0.1));
+      tracker.add(frame(1000, hidden: {'left_knee'}, brightness: 0.1));
+      expect(tracker.progress, closeTo(700 / 1500, 0.001));
+
+      tracker.add(frame(1100, brightness: 0.7));
+      tracker.add(frame(1500, brightness: 0.7));
+      expect(tracker.ready, isTrue);
+      expect(tracker.evidence()['brightness'], 0.7);
     });
 
     test('the camera bridge numbers unpack into 33 named landmarks', () {
@@ -430,7 +457,10 @@ void main() {
           hidden: {'left_knee', 'right_knee', 'left_ankle', 'right_ankle'},
         ),
       );
-      expect(guidance(tester), 'Step back so your legs are visible.');
+      expect(
+        guidance(tester),
+        'Your knees and ankles are not visible. Please adjust your camera or step back a little.',
+      );
 
       await see(tester, camera, frame(300));
       expect(guidance(tester), 'Looking good. Hold that position…');
@@ -456,7 +486,10 @@ void main() {
 
       expect(opened.patient.started, isEmpty);
       expect(find.byKey(const Key('session-timer')), findsNothing);
-      expect(guidance(tester), 'Step back so your feet are visible.');
+      expect(
+        guidance(tester),
+        'Your ankles are not visible. Please adjust your camera or step back a little.',
+      );
     });
 
     testWidgets('losing the setup restarts the hold', (tester) async {
@@ -465,13 +498,15 @@ void main() {
 
       await see(tester, camera, frame(0));
       await see(tester, camera, frame(1000));
+      // Lost for longer than a flicker (PrecheckTracker.lostAfterMs).
       await see(tester, camera, frame(1200, hidden: {'left_knee'}));
-      await see(tester, camera, frame(1300));
-      await see(tester, camera, frame(2000)); // good for 0.7 s only
+      await see(tester, camera, frame(1900, hidden: {'left_knee'}));
+      await see(tester, camera, frame(2000));
+      await see(tester, camera, frame(2700)); // good for 0.7 s only
       await tester.pumpAndSettle();
       expect(opened.patient.started, isEmpty);
 
-      await see(tester, camera, frame(2900));
+      await see(tester, camera, frame(3600));
       await tester.pumpAndSettle();
       expect(opened.patient.started, hasLength(1));
     });
@@ -500,6 +535,49 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('session-timer'))).data,
         '00:00',
       );
+    });
+
+    testWidgets('a widescreen camera is judged by its own shape, not 4:3', (
+      tester,
+    ) async {
+      // Shoulders 0.09 of the picture wide over a trunk 0.25 tall: facing
+      // the camera on a 16:9 picture (ratio 0.64), but only 0.48 if the
+      // picture were taken to be 4:3, which would read as turned away.
+      PoseFrame wide(double timeMs) => PoseFrame(
+        timeMs: timeMs,
+        brightness: 0.6,
+        landmarks: {
+          for (final name in poseLandmarkNames)
+            name: Landmark(
+              const {
+                    'left_shoulder': 0.455,
+                    'right_shoulder': 0.545,
+                    'left_hip': 0.47,
+                    'right_hip': 0.53,
+                  }[name] ??
+                  0.5,
+              name.endsWith('shoulder')
+                  ? 0.35
+                  : name.endsWith('hip')
+                  ? 0.6
+                  : 0.5,
+              0.95,
+            ),
+        },
+      );
+      final opened = await openSession(
+        tester,
+        camera: FakeCamera(pictureAspect: 16 / 9),
+      );
+
+      await see(tester, opened.camera, wide(0));
+      expect(find.text('Turn to face the camera.'), findsNothing);
+      await see(tester, opened.camera, wide(1600));
+      await tester.pumpAndSettle();
+
+      final sent = opened.patient.started.single;
+      expect(sent.evidence['shoulder_ratio'], closeTo(0.64, 0.01));
+      expect(find.text('Session in progress'), findsOneWidget);
     });
 
     testWidgets('a refusal from the server is shown and not retried in a loop', (
@@ -615,7 +693,12 @@ void main() {
         opened.camera,
         frame(9000, hidden: {'left_ankle', 'right_ankle'}),
       );
-      expect(find.text('Step back so your feet are visible.'), findsOneWidget);
+      expect(
+        find.text(
+          'Your ankles are not visible. Please adjust your camera or step back a little.',
+        ),
+        findsOneWidget,
+      );
       // Still the same session: stepping out of view does not start another.
       expect(opened.patient.started, hasLength(1));
       await tester.pump(const Duration(seconds: 2));

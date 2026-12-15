@@ -200,11 +200,47 @@ class SetupReading {
   final String? guidance;
 
   bool get bodyOk => personSeen && missing.isEmpty;
-  bool get ok => lightingOk && bodyOk && facingOk && closeEnough && centred;
+
+  /// Standing off the middle of the picture is measured ([centred]) but
+  /// never holds a session back (backend app/pose.py).
+  bool get ok => lightingOk && bodyOk && facingOk && closeEnough;
 }
 
-bool _all(Iterable<String> names, bool Function(String) test) =>
-    names.isNotEmpty && names.every(test);
+/// "your right wrist", "your knees", "your right elbow and right wrist": the
+/// missing landmarks in words, both sides of one part said once.
+String missingParts(List<String> missing) {
+  const order = [
+    'shoulder',
+    'elbow',
+    'wrist',
+    'hip',
+    'knee',
+    'ankle',
+    'foot_index',
+  ];
+  String said(String part) => part == 'foot_index' ? 'foot' : part;
+  String plural(String part) => part == 'foot_index' ? 'feet' : '${part}s';
+  final words = <String>[];
+  for (final part in order) {
+    final left = missing.contains('left_$part');
+    final right = missing.contains('right_$part');
+    if (left && right) {
+      words.add(plural(part));
+    } else if (left) {
+      words.add('left ${said(part)}');
+    } else if (right) {
+      words.add('right ${said(part)}');
+    }
+  }
+  for (final name in missing) {
+    if (!order.any((part) => name.endsWith(part))) {
+      words.add(name.replaceAll('_', ' '));
+    }
+  }
+  if (words.length < 2) return 'your ${words.join()}';
+  return 'your ${words.sublist(0, words.length - 1).join(', ')} and '
+      '${words.last}';
+}
 
 /// Judges one frame and says, specifically, what to change.
 SetupReading judgeSetup(
@@ -229,8 +265,13 @@ SetupReading judgeSetup(
       if (!seen(name)) name,
   ];
   final ratio = shoulderRatio(frame, aspectRatio);
+  // Which way the patient faces decides whether the counted angle can be
+  // measured at all (an arm raised sideways, filmed from the side, barely
+  // changes its angle), so it is judged when it can be. When it cannot (the
+  // shoulders or hips are not all in view) it is not held against anyone:
+  // what is out of view is said instead (backend app/pose.py facing_ok).
   final facingOk =
-      ratio != null &&
+      ratio == null ||
       (side
           ? ratio <= requirements.sideMaxRatio
           : ratio >= requirements.frontMinRatio);
@@ -250,38 +291,25 @@ SetupReading judgeSetup(
       missing.length == requirements.requiredLandmarks.length) {
     guidance = 'Stand in front of the camera so it can see you.';
   } else if (missing.isNotEmpty) {
-    bool part(String word) => missing.any((name) => name.contains(word));
-    final legs = part('knee') || part('ankle');
-    final arms = part('elbow') || part('wrist');
-    if (_all(missing, (name) => name.startsWith('left_'))) {
-      guidance = 'Move a little to your right so your whole body is in view.';
-    } else if (_all(missing, (name) => name.startsWith('right_'))) {
-      guidance = 'Move a little to your left so your whole body is in view.';
-    } else if (legs && !part('shoulder')) {
-      guidance = part('knee')
-          ? 'Step back so your legs are visible.'
-          : 'Step back so your feet are visible.';
-    } else if (part('shoulder') && !legs) {
-      guidance =
-          'Step back or tilt the camera up so your shoulders are visible.';
-    } else if (arms && !legs && !part('shoulder') && !part('hip')) {
-      guidance = 'Step back so your arms stay in view.';
-    } else {
-      guidance = 'Step back until your whole body fits in the picture.';
-    }
+    // Only what this exercise needs is ever asked for, so it is named: never
+    // "your whole body" for an exercise that needs only part of it.
+    final parts = missingParts(missing);
+    final several =
+        parts.contains(' and ') ||
+        parts.endsWith('s') ||
+        parts.endsWith('feet');
+    guidance =
+        '${parts[0].toUpperCase()}${parts.substring(1)} '
+        '${several ? 'are' : 'is'} not visible. '
+        'Please adjust your camera or step back a little.';
   } else if (!facingOk) {
     guidance = side
         ? 'Turn sideways so the camera sees your side.'
         : 'Turn to face the camera.';
   } else if (!closeEnough) {
     guidance = 'Come a little closer to the camera.';
-  } else if (!centred) {
-    // The picture is shown mirrored: on the right of the screen is the
-    // patient's own right.
-    guidance = centre > 0
-        ? 'Move a little to your left, to the middle of the picture.'
-        : 'Move a little to your right, to the middle of the picture.';
   }
+  // Standing off the middle is not mentioned: it no longer matters.
   return SetupReading(
     lightingOk: lightingOk,
     missing: missing,
@@ -306,7 +334,16 @@ class PrecheckTracker {
 
   final PrecheckRequirements requirements;
 
+  /// A setup lost for longer than this restarts the hold. A shorter loss (a
+  /// joint's visibility flickering under the limit for a frame or two, which
+  /// the pose model does even with someone standing still) only pauses it:
+  /// restarting on every such frame kept people waiting for minutes on a
+  /// slow laptop. Nothing seen while the setup is lost goes into the
+  /// evidence, so what the server judges is unchanged.
+  static const lostAfterMs = 600.0;
+
   double? _goodSince;
+  double? _lastGoodMs;
   double _heldMs = 0;
   double _lowestBrightness = 1;
   final _lowestVisibility = <String, double>{};
@@ -329,6 +366,7 @@ class PrecheckTracker {
   /// Call when the evidence was refused or a new attempt begins.
   void reset() {
     _goodSince = null;
+    _lastGoodMs = null;
     _heldMs = 0;
     _lowestBrightness = 1;
     _lowestVisibility.clear();
@@ -341,10 +379,13 @@ class PrecheckTracker {
     final judged = judgeSetup(frame, requirements, aspectRatio: aspectRatio);
     reading = judged;
     if (!judged.ok) {
-      // Moving out of view or losing the light starts the hold again.
-      reset();
+      // Moving out of view or losing the light for longer than a flicker
+      // starts the hold again; a flicker only pauses it.
+      final lastGood = _lastGoodMs;
+      if (lastGood == null || frame.timeMs - lastGood > lostAfterMs) reset();
       return judged;
     }
+    _lastGoodMs = frame.timeMs;
     _goodSince ??= frame.timeMs;
     _heldMs = frame.timeMs - _goodSince!;
     if (frame.brightness < _lowestBrightness) {

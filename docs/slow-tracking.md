@@ -6,7 +6,19 @@ fairly, so below a minimum frame rate nothing is counted or scored, the
 patient is told why, and the session keeps a mark of it. Built on
 1 Dec 2026.
 
-## Why 10 frames a second
+## The minimum is now 6 frames a second (team decision, 3 Dec 2026)
+
+It was 10, chosen below. On the team's own laptop the app tracked about 6
+frames a second in a debug build and 10 to 12 in a release build (README,
+"App"), so a real arm-abduction session counted nothing at all. At 6 the
+peak is under-read by about 6 degrees (the table below), the same size as
+the camera's own tracking noise (5 to 7 degrees,
+docs/camera-setup-study.md), so it adds no error of a new size; below 6 the
+error grows fast (13 degrees at 4). `MIN_FRAME_RATE = 6` in
+`backend/app/pose.py`; counting stops after 1 s below 6 and resumes after 2 s
+at 8 or more. Everywhere below, read 6 for 10 and 8 for 12.
+
+## Why 10 frames a second (the first choice)
 
 The repetition counter and every check take the middle of the last three
 frames, so a single bad camera frame can never pause a session. At a low

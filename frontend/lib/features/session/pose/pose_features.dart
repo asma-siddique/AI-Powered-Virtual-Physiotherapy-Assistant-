@@ -250,6 +250,38 @@ bool isCheckSupported(String checkKey, String exerciseSlug) {
   return _checks.containsKey(checkKey);
 }
 
+/// The angle between the two thighs (hip to knee on each side), 0 to 180:
+/// about 0 standing with the legs together, growing as either leg moves out
+/// to the side. Null when a hip or knee is not clearly in view.
+///
+/// Leg Abduction is counted by this rather than the angle at the hip
+/// (shoulder-hip-knee), which barely changes from standing (about 170) to a
+/// leg moved out (about 155), so tracking jitter alone crossed it: replayed
+/// over the 12 REHAB24-6 leg-abduction videos of camera 17 (210 repetitions)
+/// at 12 frames a second, the hip angle counted 228 and was out by 2.7
+/// repetitions a video; this counted 202, out by 0.7, and needs neither the
+/// shoulders nor the ankles.
+double? thighSpread(
+  Map<String, Landmark> landmarks, {
+  required double aspectRatio,
+  required double minVisibility,
+}) {
+  final frame = _Frame(landmarks, aspectRatio, minVisibility);
+  final pts = frame.points([
+    'left_hip',
+    'left_knee',
+    'right_hip',
+    'right_knee',
+  ]);
+  if (pts == null) return null;
+  final v1x = pts[1].$1 - pts[0].$1, v1y = pts[1].$2 - pts[0].$2;
+  final v2x = pts[3].$1 - pts[2].$1, v2y = pts[3].$2 - pts[2].$2;
+  final n1 = math.sqrt(v1x * v1x + v1y * v1y);
+  final n2 = math.sqrt(v2x * v2x + v2y * v2y);
+  if (n1 == 0 || n2 == 0) return null;
+  return _degrees(_acosClamped((v1x * v2x + v1y * v2y) / (n1 * n2)));
+}
+
 /// The joint angles and check measurements of one frame, driven by the
 /// exercise's template rather than a fixed generic set.
 FrameFeatures frameFeatures(
