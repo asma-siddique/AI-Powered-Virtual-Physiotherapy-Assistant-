@@ -149,6 +149,19 @@ class SessionNarrator {
     urgency: Urgency.repetition,
   );
 
+  /// The session has paused because the patient stayed out of the camera's
+  /// view: the server's message.
+  void outOfView(String message) {
+    _guidance = null;
+    _say(message, urgency: Urgency.repetition);
+  }
+
+  /// The patient is back in view after an out-of-view pause.
+  void backInView() => _say(
+    'Welcome back. Get into your starting position.',
+    urgency: Urgency.repetition,
+  );
+
   /// The rest between sets is over, or was skipped (SCRUM-173).
   void restOver(int nextSet) => _say(
     'Rest over. Return to your starting position and begin set $nextSet.',

@@ -1268,6 +1268,73 @@ class FakePatientRepository implements PatientRepository {
     return _session(sessionId);
   }
 
+  /// What the server tells a patient who stepped out of view.
+  static const outOfViewMessage =
+      "You stepped out of the camera's view, so your session is paused and "
+      'nothing is being counted. Step back into position and it will carry '
+      'on.';
+
+  /// The server's limit: out of view this long, the session pauses.
+  int outOfViewPauseMs = 10000;
+  ApiException? pauseFailure;
+
+  /// Every time out of view the screen reported, paused or not.
+  final outOfViewReports = <int>[];
+  int _pauseCount = 0;
+  final _endedPauses = <String>{};
+
+  @override
+  Future<ExerciseSession> pauseOutOfView({
+    required String sessionId,
+    required int outOfViewMs,
+  }) async {
+    if (pauseFailure != null) throw pauseFailure!;
+    outOfViewReports.add(outOfViewMs);
+    // Already paused (a retry, or a RED pause): that pause stays.
+    if (_status == 'paused') return _session(sessionId);
+    if (outOfViewMs < outOfViewPauseMs) {
+      throw ApiException(
+        code: 'pause_not_due',
+        message:
+            'A session pauses after ${outOfViewPauseMs ~/ 1000} seconds '
+            'out of view.',
+        statusCode: 409,
+      );
+    }
+    _status = 'paused';
+    _pause = SessionPause(
+      reason: SessionPause.outOfView,
+      pauseId: 'pause-${++_pauseCount}',
+      message: outOfViewMessage,
+    );
+    return _session(sessionId);
+  }
+
+  ApiException? resumeFailure;
+  final resumed = <String>[];
+
+  @override
+  Future<ExerciseSession> resumePause({
+    required String sessionId,
+    required String pauseId,
+  }) async {
+    if (resumeFailure != null) throw resumeFailure!;
+    // Resuming twice changes nothing.
+    if (_endedPauses.contains(pauseId)) return _session(sessionId);
+    if (_pause?.pauseId != pauseId) {
+      throw const ApiException(
+        code: 'wrong_pause',
+        message: 'That is not a pause of this session.',
+        statusCode: 409,
+      );
+    }
+    resumed.add(pauseId);
+    _endedPauses.add(pauseId);
+    _status = 'active';
+    _pause = null;
+    return _session(sessionId);
+  }
+
   /// The feedback times the screen sent with each end, by session.
   final feedbackTimes = <String, List<int>>{};
 

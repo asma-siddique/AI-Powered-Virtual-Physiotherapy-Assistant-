@@ -630,6 +630,33 @@ class _SessionDetailDialogState extends State<_SessionDetailDialog> {
                         'when the next one started.',
                   ),
                 ],
+                if (session.pauses.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text('Pauses', style: text.titleMedium),
+                  const SizedBox(height: 4),
+                  for (final pause in session.pauses)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.visibility_off_outlined,
+                            size: 18,
+                            color: AppColors.textMuted,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              pause.describe(session),
+                              key: Key('detail-pause-${pause.id}'),
+                              style: text.bodyMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
                 if (session.repetitions.isEmpty) ...[
                   const SizedBox(height: 16),
                   Text(

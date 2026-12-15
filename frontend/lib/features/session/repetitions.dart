@@ -102,26 +102,47 @@ class SessionTotals {
   final int red;
 }
 
-/// Why a session is paused: the RED repetition whose corrective message the
-/// patient has to acknowledge before carrying on.
+/// Why a session is paused: a RED repetition whose corrective message the
+/// patient has to acknowledge before carrying on ([red]), or the patient
+/// stayed out of the camera's view ([outOfView]), which ends when they are
+/// back in position.
 class SessionPause {
   const SessionPause({
-    required this.repetitionId,
-    required this.check,
+    this.reason = red,
+    this.repetitionId,
+    this.check,
+    this.pauseId,
     required this.message,
   });
+
+  static const red = 'red';
+  static const outOfView = 'out_of_view';
 
   static SessionPause? fromJson(Map<String, dynamic>? json) => json == null
       ? null
       : SessionPause(
-          repetitionId: json['repetition_id'] as String,
-          check: json['check'] as String,
+          // An older server sends no reason: its only pauses were RED ones.
+          reason: json['reason'] as String? ?? red,
+          repetitionId: json['repetition_id'] as String?,
+          check: json['check'] as String?,
+          pauseId: json['pause_id'] as String?,
           message: json['message'] as String,
         );
 
-  final String repetitionId;
-  final String check;
+  final String reason;
+
+  /// The RED repetition to acknowledge, and its check. Null when the patient
+  /// was out of view.
+  final String? repetitionId;
+  final String? check;
+
+  /// The out-of-view pause to end when the patient is back. Null for RED.
+  final String? pauseId;
+
+  /// What the patient is told.
   final String message;
+
+  bool get isOutOfView => reason == outOfView;
 }
 
 /// What one check found in a repetition, at INFO or above.

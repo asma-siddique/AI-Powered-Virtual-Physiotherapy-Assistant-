@@ -248,8 +248,10 @@ def test_a_red_repetition_pauses_the_session_in_the_same_step(arm, db):
     body = response.json()
     assert (body["tier"], body["session_status"]) == ("red", "paused")
     assert body["pause"] == {
+        "reason": "red",
         "repetition_id": body["id"],
         "check": "trunk_lean",
+        "pause_id": None,
         "message": TRUNK["corrective_message"],
     }
     session = arm.session()
