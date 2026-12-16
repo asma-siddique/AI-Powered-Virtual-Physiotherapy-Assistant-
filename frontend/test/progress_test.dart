@@ -35,6 +35,8 @@ SessionBrief past(
   DateTime? reviewedAt,
   String scoringVersion = 'rules-1',
   String? referenceId,
+  int? painBefore,
+  int? painAfter,
 }) {
   final at = _now.subtract(Duration(days: daysAgo, hours: 1));
   return SessionBrief(
@@ -50,6 +52,8 @@ SessionBrief past(
     formScore: score,
     scoringVersion: scoringVersion,
     judgedAgainstReference: referenceId != null,
+    painBefore: painBefore,
+    painAfter: painAfter,
     referenceId: referenceId,
     flagReasons: flagReasons,
     reviewedAt: reviewedAt,
@@ -715,6 +719,24 @@ void main() {
       // Flagged while the patient is still in the session.
       expect(find.text('In progress'), findsOneWidget);
       expect(scoresShown(tester), [null, 40]);
+    });
+
+    test('high pain shows the worst rating the patient gave (SCRUM-395)', () {
+      FlaggedSession entry({int? before, int? after}) => FlaggedSession(
+        session: past(
+          'p1',
+          daysAgo: 0,
+          flagReasons: const ['high_pain'],
+          painBefore: before,
+          painAfter: after,
+        ),
+        patient: const PersonRef(id: 'patient-p1', fullName: 'Jane Cooper'),
+        flaggedAt: _now,
+      );
+
+      expect(entry(before: 3, after: 8).reasons, ['High pain (8/10)']);
+      expect(entry(before: 9).reasons, ['High pain (9/10)']);
+      expect(entry().reasons, ['High pain']);
     });
 
     testWidgets('marking a session reviewed moves it to Reviewed', (

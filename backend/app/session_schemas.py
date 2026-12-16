@@ -331,7 +331,7 @@ class SessionBrief(BaseModel):
     # by the model that scores everyone else.
     judged_against_reference: bool = False
     reference_id: uuid.UUID | None = None
-    # red | low_score; empty when the session was not flagged.
+    # red | low_score | high_pain; empty when the session was not flagged.
     flag_reasons: list[str]
     reviewed_at: datetime | None
     # 0 to 10, or None when the patient chose not to answer.

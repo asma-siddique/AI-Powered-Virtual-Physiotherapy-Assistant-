@@ -431,7 +431,8 @@ class ExerciseSession(Base):
     # the rule was in production.
     classifier_version: Mapped[str | None] = mapped_column(ForeignKey("scoring_models.version"))
     # Set when the session needs a physiotherapist's attention: a RED
-    # repetition ("red") or a score below the threshold in force ("low_score").
+    # repetition ("red"), a score below the threshold in force ("low_score") or
+    # a pain rating at or above the high-pain level ("high_pain").
     flagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     flag_reasons: Mapped[list[str] | None] = mapped_column(JSON)
     flag_threshold: Mapped[int | None] = mapped_column(Integer)

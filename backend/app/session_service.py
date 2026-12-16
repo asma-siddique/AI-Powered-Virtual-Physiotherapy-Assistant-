@@ -63,7 +63,7 @@ UNDER_WAY = (ACTIVE, PAUSED)
 ENDED = (COMPLETED, ABANDONED)
 
 # Why a session is in the physiotherapist's flagged queue.
-FLAG_RED, FLAG_LOW_SCORE = "red", "low_score"
+FLAG_RED, FLAG_LOW_SCORE, FLAG_HIGH_PAIN = "red", "low_score", "high_pain"
 # How long after a session starts its pain rating can still be changed.
 PAIN_WINDOW = timedelta(hours=24)
 # The most sessions one history request returns: far more than a year of
@@ -197,11 +197,13 @@ def flag(db: Session, session: ExerciseSession, reason: str, patient: Account) -
     ).scalar_one_or_none()
     if physio_id is not None:
         template = db.get(ExerciseTemplate, session.exercise_template_id)
-        why = (
-            "was paused for safety"
-            if reason == FLAG_RED
-            else f"scored below {session.flag_threshold} out of 100"
-        )
+        if reason == FLAG_RED:
+            why = "was paused for safety"
+        elif reason == FLAG_HIGH_PAIN:
+            worst = max(p for p in (session.pain_before, session.pain_after) if p is not None)
+            why = f"came with a pain rating of {worst} out of 10"
+        else:
+            why = f"scored below {session.flag_threshold} out of 100"
         notifications.send(
             db,
             physio_id,
@@ -366,6 +368,12 @@ def record_pain(
         detail={"moment": sent.moment, "answered": sent.score is not None},
         ip=ip,
     )
+    # High pain reaches the physiotherapist (SCRUM-395), before or after the
+    # session and whether or not the movement itself went well. Lowering the
+    # rating later does not take the session out of the queue: only a review
+    # does (US 5.2).
+    if sent.score is not None and sent.score >= get_settings().flag_pain_at:
+        flag(db, session, FLAG_HIGH_PAIN, patient)
     db.commit()
     return session
 

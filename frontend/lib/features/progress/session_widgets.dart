@@ -204,7 +204,9 @@ class SessionCard extends StatelessWidget {
     final totals = session.totals;
     final accent = totals.red > 0 || session.flagReasons.contains('red')
         ? AppColors.severityRed
-        : totals.amber > 0 || session.flagReasons.contains('low_score')
+        : totals.amber > 0 ||
+              session.flagReasons.contains('low_score') ||
+              session.flagReasons.contains('high_pain')
         ? AppColors.severityAmber
         : session.formScore != null
         ? AppColors.primaryMint

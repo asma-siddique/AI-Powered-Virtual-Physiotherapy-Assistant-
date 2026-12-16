@@ -1,12 +1,13 @@
 # Screens: what is built and what is left
 
 Every screen of the app, by role, with the user story it belongs to and
-where its code is. Last checked on 29 Nov 2026, against the Jira project
-(SCRUM) and the code on `feat/chat-feedback-and-staff-screens`.
+where its code is. Last checked on 16 Dec 2026, against the Jira project
+(SCRUM) and the code on `dev`.
 
-Many Jira items are still "To Do" although the work is done and merged.
-The code and this page are the reference; please move those items when you
-next update the board.
+On 16 Dec 2026 stories 4.3, 5.3 and 8.3 were moved to Done in Jira, with
+the commits and tests as evidence, and 6.2 to In Progress (only push
+notifications are left). Some smaller Jira tasks may still say "To Do"
+although the work is merged; the code and this page are the reference.
 
 ## Patient
 
@@ -23,6 +24,7 @@ next update the board.
 | **Feedback** | `/patient/feedback` | none (team addition) | **Built in this branch** | `features/feedback/feedback_pages.dart` |
 | Help | `/patient/help` | 1.4 | Built | `features/consent/help_page.dart` |
 | Account & Security | `/patient/security` | 1.2 | Built | `features/account/security_page.dart` |
+| Notification settings (from Account & Security) | `/patient/notification-settings` | 6.2 (SCRUM-424, SCRUM-425, SCRUM-431) | Built | `features/notifications/notification_settings_page.dart` |
 
 ## Physiotherapist
 
@@ -34,10 +36,11 @@ next update the board.
 | Patients (Plan, Reference, Report per patient) | `/physio/patients` | 2.1, 5.3 | Built | `features/physio/physio_pages.dart` |
 | **A patient's page**: Progress, Sessions, Insights | `/physio/patients/:id` | 5.1 (SCRUM-327, SCRUM-220) | **Built in this branch** | `features/physio/patient_detail_page.dart` |
 | Plan Builder | `/physio/plan-builder?patient=` | 2.1 to 2.3 | Built | `features/physio/plan_builder_page.dart` |
-| Flagged Sessions, session review, notes | `/physio/flagged` | 5.2, 5.3 | Built | `features/physio/flagged_sessions_page.dart` |
+| Flagged Sessions, session review, notes (red, low score or high pain) | `/physio/flagged` | 5.2, 5.3 (SCRUM-395) | Built | `features/physio/flagged_sessions_page.dart` |
 | **Chat** | `/physio/chat?patient=` | none (team addition) | **Built in this branch** | `features/chat/chat_pages.dart` |
 | **Patient Feedback** | `/physio/feedback` | none (team addition) | **Built in this branch** | `features/feedback/feedback_pages.dart` |
 | Account & Security | `/physio/security` | 1.2 | Built | `features/account/security_page.dart` |
+| Notification settings (from Account & Security) | `/physio/notification-settings` | 6.2 (SCRUM-424, SCRUM-425, SCRUM-431) | Built | `features/notifications/notification_settings_page.dart` |
 
 ## Admin
 
@@ -52,6 +55,7 @@ next update the board.
 | **Data Stores** (big-data status) | `/admin/data-stores` | Big-data assignment | **Built in this branch** | `features/admin/data_stores_page.dart` |
 | Audit Log | `/admin/audit-log` | 8.3 | Built | `features/admin/admin_pages.dart` |
 | Account & Security | `/admin/security` | 1.2 | Built | `features/account/security_page.dart` |
+| Notification settings (from Account & Security) | `/admin/notification-settings` | 6.2 (SCRUM-424, SCRUM-425, SCRUM-431) | Built | `features/notifications/notification_settings_page.dart` |
 
 No screen is a "coming soon" placeholder any more.
 
@@ -105,9 +109,8 @@ From the Jira plan, not built yet:
 
 | What | Jira | Notes |
 |---|---|---|
-| Notification preferences screen | SCRUM-424, SCRUM-107 | Which kinds of notification each person wants |
 | Push notifications (app closed) | SCRUM-60, SCRUM-405 | Needs a Firebase project and its credentials |
-| High pain flags the session and alerts the physiotherapist | SCRUM-395 | Pain is logged today but does not flag a session; the physio's reference document also asks for an in-session pain stop |
+| Stopping a session for pain while it is under way | none yet | The physio's reference document asks for it. A pain rating of 7 or more out of 10, before or after a session, already flags it and alerts the physiotherapist (SCRUM-395) |
 | Clinical review of the thresholds | SCRUM-371, SCRUM-372, SCRUM-409 | The review sheet is with the physiotherapist; apply the answers in a migration |
 | Pose tracking on Android and iOS | SCRUM-169 | The app shows a message on phones; tracking is web only |
 | Data retention rule | SCRUM-79 (8.2) | How long session data is kept is not decided |

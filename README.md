@@ -220,7 +220,7 @@ A patient's own page for their physiotherapist:
 
 See [docs/screens.md](docs/screens.md) for every screen of every role and what is still left to build.
 
-Not built yet: push notifications, a notification preferences screen, and a hosted demo environment.
+Not built yet: push notifications that arrive while the app is closed (they need a Firebase project), and a hosted demo environment. In-app and browser alerts, and the notification settings screen, are built.
 
 ## Big data
 

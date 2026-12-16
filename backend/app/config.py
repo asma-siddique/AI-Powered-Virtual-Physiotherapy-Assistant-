@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     # A session whose form score is below this is put in its physiotherapist's
     # flagged queue (US 5.2). A session with a RED repetition always is.
     flag_score_below: int = Field(default=60, ge=0, le=100)
+    # A pain rating (0 to 10, before or after a session) at or above this also
+    # puts the session in that queue and alerts the physiotherapist
+    # (SCRUM-395). 7 is where "severe" starts on the 0-10 numeric pain scale
+    # (1-3 mild, 4-6 moderate, 7-10 severe); the team chose it on 16 Dec 2026,
+    # since the user stories set no level. 11 switches it off.
+    flag_pain_at: int = Field(default=7, ge=0, le=11)
 
     cors_origin_regex: str = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 

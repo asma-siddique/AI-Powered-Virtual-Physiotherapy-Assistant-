@@ -200,7 +200,7 @@ class SessionBrief {
   /// this is the same (the same model, the same reference).
   String get scoredBy => '${scoringVersion ?? '-'}|${referenceId ?? '-'}';
 
-  /// red | low_score; empty when the session was not flagged.
+  /// red | low_score | high_pain; empty when the session was not flagged.
   final List<String> flagReasons;
   final DateTime? reviewedAt;
 
@@ -558,7 +558,16 @@ class FlaggedSession {
     if (session.flagReasons.contains('red')) 'Paused for safety',
     if (session.flagReasons.contains('low_score'))
       flagThreshold == null ? 'Low score' : 'Score below $flagThreshold',
+    if (session.flagReasons.contains('high_pain')) _highPain,
   ];
+
+  /// "High pain (8/10)": the worst rating the patient gave (SCRUM-395).
+  String get _highPain {
+    final ratings = [?session.painBefore, ?session.painAfter];
+    if (ratings.isEmpty) return 'High pain';
+    final worst = ratings.reduce((a, b) => a > b ? a : b);
+    return 'High pain ($worst/10)';
+  }
 }
 
 /// "4 min 05 s", "32 seconds".
