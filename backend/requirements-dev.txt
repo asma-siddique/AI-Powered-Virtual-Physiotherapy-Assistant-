@@ -4,3 +4,7 @@ httpx>=0.27
 ruff>=0.6
 # Embedded Postgres for local development and tests (no Docker needed).
 pgserver>=0.1.4
+# In-memory stand-ins for S3, Redis and MongoDB in the big-data tests.
+moto[s3]>=5.0
+fakeredis>=2.23
+mongomock>=4.1

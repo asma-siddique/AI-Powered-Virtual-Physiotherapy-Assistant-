@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     database_url: str | None = None
 
     jwt_secret: str | None = None
+    # Applying to join as a physiotherapist is open to anyone and each
+    # application notifies every admin, so it is limited: per address, and
+    # across the whole site, in any hour (app.throttle).
+    apply_limit_per_ip_per_hour: int = Field(default=3, ge=1)
+    apply_limit_per_hour: int = Field(default=30, ge=1)
 
     @field_validator("database_url", "jwt_secret", mode="before")
     @classmethod
@@ -62,6 +67,48 @@ class Settings(BaseSettings):
     seed_patient_name: str = "Jane Cooper"
     seed_patient_email: str | None = None
     seed_patient_password: str | None = None
+    # The team's own admin accounts (`python -m app.seed --team`): one
+    # "Full Name <email>" per person, separated by commas, with one password.
+    seed_team_admins: str = ""
+    seed_team_password: str | None = None
+    # The test patients' password (`--test-patients`); the demo patient's
+    # when not set.
+    seed_test_patient_password: str | None = None
+
+    # The big-data stores (app/bigdata, docker-compose.bigdata.yml). PostgreSQL
+    # stays the system of record; with this off nothing is sent anywhere else.
+    bigdata_enabled: bool = False
+    # Run the fan-out in the request's own thread instead of the background
+    # worker. Only the tests want this, so they can look at the result at once.
+    bigdata_inline: bool = False
+    # Seconds a store is left alone after it failed, so a store that is down
+    # costs one failed attempt every so often, not one per request.
+    bigdata_retry_after_seconds: int = Field(default=30, ge=0, le=3600)
+
+    # Object store (MinIO locally; any S3-compatible service works).
+    s3_endpoint_url: str | None = "http://localhost:9000"
+    s3_access_key: str = "physioai"
+    s3_secret_key: str = "physioai-minio-secret"
+    s3_region: str = "us-east-1"
+    s3_lake_bucket: str = "physioai-lake"
+    s3_reports_bucket: str = "physioai-reports"
+    s3_models_bucket: str = "physioai-models"
+
+    # Key-value store.
+    redis_url: str = "redis://localhost:6379/0"
+    # Column-family store.
+    cassandra_hosts: str = "localhost"
+    cassandra_port: int = 9042
+    cassandra_keyspace: str = "physioai"
+    # Graph store.
+    neo4j_url: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = "physioai-graph"
+    # Document store.
+    mongo_url: str = "mongodb://localhost:27017"
+    mongo_database: str = "physioai"
+    # Vector store.
+    qdrant_url: str = "http://localhost:6333"
 
     @property
     def is_production(self) -> bool:

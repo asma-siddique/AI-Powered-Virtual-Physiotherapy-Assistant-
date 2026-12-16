@@ -1,0 +1,5 @@
+# The PySpark analytics job. Spark itself needs Java 8, 11 or 17.
+pyspark==3.5.3
+redis>=5.0
+pytest>=8.3
+ruff>=0.6

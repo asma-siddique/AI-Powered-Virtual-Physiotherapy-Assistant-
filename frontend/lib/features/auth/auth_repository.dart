@@ -36,6 +36,22 @@ class AuthRepository {
     'invite_code': inviteCode,
   });
 
+  /// A physiotherapist applying to join. The account starts pending until an
+  /// admin has checked the registration with the council.
+  Future<SessionUser> apply({
+    required String fullName,
+    required String identifier,
+    required String password,
+    required String licenceNumber,
+    String council = 'AHPC',
+  }) => _authenticate('/auth/apply', {
+    'full_name': fullName,
+    'identifier': identifier,
+    'password': password,
+    'licence_number': licenceNumber,
+    'council': council,
+  });
+
   /// The session saved on this device, or null when nobody is signed in.
   Future<SessionUser?> restore() async {
     if (await _api.tokens.read() == null) return null;

@@ -31,6 +31,22 @@ const jointTriplets = <String, (String, String, String)>{
 /// The working joint whose angle is the "depth" of each exercise.
 const depthJoint = <String, String>{'push-ups': 'elbow', 'squats': 'knee'};
 
+/// The working joint's angle at the target depth: the elbow at a right angle
+/// at the bottom of a push-up, the knee at a right angle (thighs about
+/// parallel to the floor) at the bottom of a squat. Starting values, like the
+/// severity thresholds; not derived from REHAB24-6 or clinically reviewed.
+const depthTarget = <String, double>{'push-ups': 90, 'squats': 90};
+
+/// How many degrees a repetition stopped short of the target depth, from the
+/// lowest working-joint angle reached during it: 0 at or past the target.
+/// This is the value the template's "depth" thresholds are judged against.
+/// Null when the exercise has no depth target.
+double? depthShortfall(String exerciseSlug, double lowestAngle) {
+  final target = depthTarget[exerciseSlug];
+  if (target == null) return null;
+  return math.max(0.0, lowestAngle - target);
+}
+
 /// Everything measured in one frame. A null value means the landmarks it needs
 /// were not clearly in view.
 class FrameFeatures {
@@ -178,15 +194,18 @@ double? _kneeValgus(_Frame frame, String slug) {
 }
 
 double? _kneeForward(_Frame frame, String slug) {
-  (double, double)? best; // (knee angle, shin angle)
+  // The front leg: the knee higher in the picture. In a lunge the back knee
+  // drops towards the floor and can be the more bent one, its shin almost
+  // flat, so the more bent knee is not the front one.
+  (double, double)? best; // (knee height, shin angle)
   for (final side in _sides) {
-    final pts = frame.points(['${side}_hip', '${side}_knee', '${side}_ankle']);
+    final pts = frame.points(['${side}_knee', '${side}_ankle']);
     if (pts == null) continue;
-    final [hip, knee, ankle] = pts;
-    final kneeAngle = _angleAt(hip, knee, ankle);
+    final [knee, ankle] = pts;
     final shin = _fromVertical(ankle, knee);
-    if (kneeAngle == null || shin == null) continue;
-    if (best == null || kneeAngle < best.$1) best = (kneeAngle, shin);
+    if (shin == null) continue;
+    // y grows downwards: the smaller y is the higher knee.
+    if (best == null || knee.$2 < best.$1) best = (knee.$2, shin);
   }
   return best?.$2;
 }
@@ -229,6 +248,38 @@ Iterable<String> get knownChecks => _checks.keys;
 bool isCheckSupported(String checkKey, String exerciseSlug) {
   if (checkKey == 'depth') return depthJoint.containsKey(exerciseSlug);
   return _checks.containsKey(checkKey);
+}
+
+/// The angle between the two thighs (hip to knee on each side), 0 to 180:
+/// about 0 standing with the legs together, growing as either leg moves out
+/// to the side. Null when a hip or knee is not clearly in view.
+///
+/// Leg Abduction is counted by this rather than the angle at the hip
+/// (shoulder-hip-knee), which barely changes from standing (about 170) to a
+/// leg moved out (about 155), so tracking jitter alone crossed it: replayed
+/// over the 12 REHAB24-6 leg-abduction videos of camera 17 (210 repetitions)
+/// at 12 frames a second, the hip angle counted 228 and was out by 2.7
+/// repetitions a video; this counted 202, out by 0.7, and needs neither the
+/// shoulders nor the ankles.
+double? thighSpread(
+  Map<String, Landmark> landmarks, {
+  required double aspectRatio,
+  required double minVisibility,
+}) {
+  final frame = _Frame(landmarks, aspectRatio, minVisibility);
+  final pts = frame.points([
+    'left_hip',
+    'left_knee',
+    'right_hip',
+    'right_knee',
+  ]);
+  if (pts == null) return null;
+  final v1x = pts[1].$1 - pts[0].$1, v1y = pts[1].$2 - pts[0].$2;
+  final v2x = pts[3].$1 - pts[2].$1, v2y = pts[3].$2 - pts[2].$2;
+  final n1 = math.sqrt(v1x * v1x + v1y * v1y);
+  final n2 = math.sqrt(v2x * v2x + v2y * v2y);
+  if (n1 == 0 || n2 == 0) return null;
+  return _degrees(_acosClamped((v1x * v2x + v1y * v2y) / (n1 * n2)));
 }
 
 /// The joint angles and check measurements of one frame, driven by the

@@ -1,3 +1,5 @@
+import importlib.util
+import json
 import os
 import shutil
 import tempfile
@@ -36,7 +38,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
-from app import clock  # noqa: E402
+from app import clock, rls  # noqa: E402
 from app.db import Base, get_engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
@@ -44,15 +46,35 @@ from app.models import (  # noqa: E402
     ExerciseTemplate,
     InviteCode,
     PatientAssignment,
+    PhysiotherapistProfile,
     Role,
 )
 from app.security import hash_password  # noqa: E402
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+def _load_migration(name: str):
+    spec = importlib.util.spec_from_file_location(
+        name, BACKEND_DIR / "migrations" / "versions" / f"{name}.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# What migration 0024 registered: the production reference model.
+REFERENCE_MIGRATION = _load_migration("0024_reference_model_registry")
 PASSWORD = "Correct-Horse-9"
 # Names of the exercises the migrations insert, read before the first test
 # empties the tables.
 SEEDED_EXERCISES: list[str] = []
+# Slug -> (camera view, instructions) of those exercises.
+SEEDED_VIEWS: dict[str, tuple[str, str]] = {}
+SEEDED_CHECKS: dict[str, list[str]] = {}
+# Every column of those exercises as the migrations left them, so a test can
+# put the real five back after the tables are emptied between tests.
+SEEDED_TEMPLATES: list[dict] = []
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -68,6 +90,13 @@ def _schema() -> Iterator[None]:
     with engine.connect() as conn:
         rows = conn.execute(text("SELECT name FROM exercise_templates ORDER BY name"))
         SEEDED_EXERCISES.extend(row[0] for row in rows)
+        rows = conn.execute(text("SELECT slug, camera_view, instructions FROM exercise_templates"))
+        SEEDED_VIEWS.update({row[0]: (row[1], row[2]) for row in rows})
+        rows = conn.execute(text("SELECT slug, checks FROM exercise_templates"))
+        SEEDED_CHECKS.update({row[0]: [c["key"] for c in row[1]] for row in rows})
+        SEEDED_TEMPLATES.extend(
+            dict(row) for row in conn.execute(text("SELECT * FROM exercise_templates")).mappings()
+        )
     yield
     engine.dispose()
     if _embedded_dir is not None:
@@ -83,11 +112,45 @@ def _clean_tables() -> None:
     tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
     with get_engine().begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+        # What migration 0013 leaves behind: the rule is the production model.
+        conn.execute(
+            text(
+                "INSERT INTO scoring_models (version, kind, status, record, registered_at) "
+                "VALUES ('rules-1', 'rule', 'production', '{}', now())"
+            )
+        )
+        # And what migration 0024 adds: personal-2 is the production reference
+        # model, with its held-out evaluation.
+        record = REFERENCE_MIGRATION.RECORD
+        conn.execute(
+            text(
+                "INSERT INTO scoring_models (version, kind, status, record, registered_at) "
+                "VALUES (:version, 'reference', 'production', CAST(:record AS json), now())"
+            ),
+            {"version": REFERENCE_MIGRATION.VERSION, "record": json.dumps(record)},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO model_evaluations (id, model_version, eval_set, agreement, balanced_accuracy, "
+                "repetitions, metrics, source, created_at) VALUES (gen_random_uuid(), :version, :eval_set, "
+                ":agreement, :balanced, :repetitions, CAST(:metrics AS json), 'training_record', now())"
+            ),
+            {
+                "version": REFERENCE_MIGRATION.VERSION,
+                "eval_set": REFERENCE_MIGRATION.EVAL_SET,
+                "agreement": record["test"]["agreement"],
+                "balanced": record["test"]["balanced_accuracy"],
+                "repetitions": record["test"]["repetitions"],
+                "metrics": json.dumps(record["test"]),
+            },
+        )
 
 
 @pytest.fixture
 def db() -> Iterator[Session]:
-    with Session(get_engine(), expire_on_commit=False) as session:
+    # The tests' own view of the database is the system's: they set things
+    # up and look at what was stored, for every patient at once.
+    with rls.as_system(Session(get_engine(), expire_on_commit=False)) as session:
         yield session
 
 
@@ -130,7 +193,12 @@ class Factory:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def account(self, role: Role, email: str | None = None, *, active: bool = True, **extra) -> Account:
+    def account(
+        self, role: Role, email: str | None = None, *, active: bool = True, verified: bool = True, **extra
+    ) -> Account:
+        """[verified]: a physiotherapist comes with a checked registration, as
+        every working one has; False leaves them without a profile, for the
+        onboarding tests to give them one."""
         account = Account(
             id=uuid.uuid4(),
             full_name=extra.pop("full_name", f"Test {role.value.title()}"),
@@ -142,6 +210,17 @@ class Factory:
             **extra,
         )
         self.db.add(account)
+        if role == Role.physiotherapist and verified:
+            self.db.flush()
+            self.db.add(
+                PhysiotherapistProfile(
+                    account_id=account.id,
+                    submitted_at=account.created_at,
+                    status="verified",
+                    review_method="existing_account",
+                    reviewed_at=account.created_at,
+                )
+            )
         self.db.commit()
         return account
 

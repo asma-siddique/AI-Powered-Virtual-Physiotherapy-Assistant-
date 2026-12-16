@@ -102,12 +102,41 @@ class PersonRef {
 
 /// The signed-in person, plus (for patients) their physiotherapist and
 /// whether they have acknowledged the advisory.
+/// A physiotherapist's own registration and where its review stands.
+class Registration {
+  const Registration({
+    required this.status,
+    this.licenceNumber,
+    this.councilName,
+    this.reviewNote,
+  });
+
+  factory Registration.fromJson(Map<String, dynamic> json) => Registration(
+    status: json['status'] as String,
+    licenceNumber: json['licence_number'] as String?,
+    councilName: json['council_name'] as String?,
+    reviewNote: json['review_note'] as String?,
+  );
+
+  /// "pending", "verified" or "rejected".
+  final String status;
+  final String? licenceNumber;
+  final String? councilName;
+
+  /// Why it was rejected, from the admin.
+  final String? reviewNote;
+
+  bool get verified => status == 'verified';
+  bool get rejected => status == 'rejected';
+}
+
 class SessionUser {
   const SessionUser({
     required this.account,
     this.physiotherapist,
     this.advisoryAcknowledged,
     this.passwordChangeRequired = false,
+    this.registration,
   });
 
   factory SessionUser.fromJson(Map<String, dynamic> json) => SessionUser(
@@ -117,10 +146,22 @@ class SessionUser {
         : PersonRef.fromJson(json['physiotherapist'] as Map<String, dynamic>),
     advisoryAcknowledged: json['advisory_acknowledged'] as bool?,
     passwordChangeRequired: json['password_change_required'] as bool? ?? false,
+    registration: json['registration'] == null
+        ? null
+        : Registration.fromJson(json['registration'] as Map<String, dynamic>),
   );
 
   final Account account;
   final PersonRef? physiotherapist;
+
+  /// Physiotherapists only: their registration, as the API reports it.
+  final Registration? registration;
+
+  /// True for a physiotherapist an admin has not approved (yet). The app then
+  /// shows nothing but the waiting page; the API refuses the rest anyway.
+  bool get awaitingApproval =>
+      account.role == UserRole.physiotherapist &&
+      !(registration?.verified ?? false);
 
   /// True while the password is a temporary one issued by an admin. Nothing
   /// else in the app opens until the person has chosen their own.
@@ -138,5 +179,6 @@ class SessionUser {
     physiotherapist: physiotherapist,
     advisoryAcknowledged: advisoryAcknowledged ?? this.advisoryAcknowledged,
     passwordChangeRequired: passwordChangeRequired,
+    registration: registration,
   );
 }

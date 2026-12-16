@@ -63,6 +63,12 @@ final notificationsProvider = FutureProvider.autoDispose<NotificationFeed>(
   (ref) => ref.watch(notificationsRepositoryProvider).feed(),
 );
 
+/// The notifications the app has already seen, by account, while it is
+/// open; null before the first check. Anything not in it is news.
+final knownNoticesProvider = StateProvider.family<Set<String>?, String>(
+  (ref, userId) => null,
+);
+
 class NotificationsRepository {
   NotificationsRepository(this._api);
 

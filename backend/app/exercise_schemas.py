@@ -1,12 +1,17 @@
 import re
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app import pose
+from app import pose, pose_features
 from app.models import Difficulty
 from app.schemas import PersonRef
+
+# Which way the patient faces the camera: some checks only measure what they
+# claim from one side (migration 0015).
+CameraView = Literal["front", "side"]
 
 
 class SeverityCheck(BaseModel):
@@ -23,6 +28,14 @@ class SeverityCheck(BaseModel):
     # safety matter (for example not reaching full depth).
     red: float | None = None
     corrective_message: str = Field(min_length=5, max_length=200)
+    # Only a validated check gives the patient feedback or pauses a session
+    # (app.severity). A check stored without the flag dates from before
+    # checks could be review-only and was judged as validated, hence the
+    # default here, for reading stored checks; what an admin sends defaults
+    # to not validated (SeverityCheckIn).
+    validated: bool = True
+    # What validated it: the evidence in REHAB24-6, or who reviewed it.
+    validation_note: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def _thresholds_increase(self) -> "SeverityCheck":
@@ -31,7 +44,38 @@ class SeverityCheck(BaseModel):
         return self
 
 
-def _unique_check_keys(checks: list[SeverityCheck]) -> list[SeverityCheck]:
+class SeverityCheckIn(SeverityCheck):
+    """A check as an admin sends it. Until it is validated it is measured and
+    shown to physiotherapists but says nothing to the patient, so a check is
+    only validated with a note saying what validated it."""
+
+    validated: bool = False
+
+    @model_validator(mode="after")
+    def _validated_with_evidence(self) -> "SeverityCheckIn":
+        if self.validation_note is not None:
+            self.validation_note = self.validation_note.strip() or None
+        if self.validated and (self.validation_note is None or len(self.validation_note) < 5):
+            raise ValueError(
+                "Say what validated this check: the evidence in the data, or who reviewed it and when."
+            )
+        return self
+
+
+def views_fit(checks: list[tuple[str, str]], view: str) -> None:
+    """A check filmed from a side it cannot be seen from measures something
+    else (app.pose_features.CHECK_VIEW): such an exercise is refused. Takes
+    each check's key and label."""
+    wrong = [label for key, label in checks if not pose_features.measurable_from(key, view)]
+    if wrong:
+        other = "side" if view == "front" else "front"
+        raise ValueError(
+            f"{', '.join(wrong)} can only be measured with the patient filmed from the {other}, "
+            f"not the {view}."
+        )
+
+
+def _unique_check_keys(checks: list[SeverityCheckIn]) -> list[SeverityCheckIn]:
     keys = [check.key for check in checks]
     if len(keys) != len(set(keys)):
         raise ValueError("Each check needs its own key.")
@@ -58,7 +102,9 @@ class ExerciseCreate(BaseModel):
     target_joints: list[str] = Field(min_length=1, max_length=12)
     movement_pattern: str = Field(min_length=10, max_length=600)
     instructions: str = Field(min_length=10, max_length=800)
-    checks: list[SeverityCheck] = Field(min_length=1, max_length=8)
+    checks: list[SeverityCheckIn] = Field(min_length=1, max_length=8)
+    # Which way the patient faces the camera: some checks only work from one side.
+    camera_view: CameraView = "front"
 
     @field_validator("target_joints")
     @classmethod
@@ -67,8 +113,13 @@ class ExerciseCreate(BaseModel):
 
     @field_validator("checks")
     @classmethod
-    def _checks(cls, value: list[SeverityCheck]) -> list[SeverityCheck]:
+    def _checks(cls, value: list[SeverityCheckIn]) -> list[SeverityCheckIn]:
         return _unique_check_keys(value)
+
+    @model_validator(mode="after")
+    def _seen_from_the_camera(self) -> "ExerciseCreate":
+        views_fit([(c.key, c.label) for c in self.checks], self.camera_view)
+        return self
 
 
 class ExerciseUpdate(BaseModel):
@@ -81,7 +132,8 @@ class ExerciseUpdate(BaseModel):
     target_joints: list[str] | None = Field(default=None, min_length=1, max_length=12)
     movement_pattern: str | None = Field(default=None, min_length=10, max_length=600)
     instructions: str | None = Field(default=None, min_length=10, max_length=800)
-    checks: list[SeverityCheck] | None = Field(default=None, min_length=1, max_length=8)
+    checks: list[SeverityCheckIn] | None = Field(default=None, min_length=1, max_length=8)
+    camera_view: CameraView | None = None
 
     @field_validator("target_joints")
     @classmethod
@@ -90,7 +142,7 @@ class ExerciseUpdate(BaseModel):
 
     @field_validator("checks")
     @classmethod
-    def _checks(cls, value: list[SeverityCheck] | None) -> list[SeverityCheck] | None:
+    def _checks(cls, value: list[SeverityCheckIn] | None) -> list[SeverityCheckIn] | None:
         return None if value is None else _unique_check_keys(value)
 
 
@@ -109,6 +161,7 @@ class ExerciseOut(BaseModel):
     movement_pattern: str
     instructions: str
     checks: list[SeverityCheck]
+    camera_view: str = "front"
     is_active: bool
     version: int
     updated_at: datetime

@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -9,14 +10,21 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 
 from app import reminders
+from app.bigdata import hub
 from app.config import get_settings
 from app.db import get_engine
 from app.migrate import upgrade_to_head
 from app.routers import (
     admin,
+    admin_applications,
     admin_exercises,
+    admin_models,
     admin_users,
+    admin_validation,
     auth,
+    chat,
+    feedback,
+    insights,
     notifications,
     patient,
     patient_sessions,
@@ -46,6 +54,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
     if scheduler is not None:
         scheduler.cancel()
+    # Let the big-data writes already sent finish before the process ends.
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(hub.flush, 10)
 
 
 async def _remind_every(seconds: int) -> None:
@@ -76,10 +87,20 @@ def create_app() -> FastAPI:
     api.include_router(physio.router)
     api.include_router(admin.router)
     api.include_router(admin_users.router)
+    api.include_router(admin_applications.router)
     api.include_router(admin_exercises.router)
+    api.include_router(admin_models.router)
+    api.include_router(admin_validation.router)
     api.include_router(physio_plans.router)
     api.include_router(physio_sessions.router)
     api.include_router(notifications.router)
+    api.include_router(insights.physio_router)
+    api.include_router(insights.admin_router)
+    api.include_router(chat.patient_router)
+    api.include_router(chat.physio_router)
+    api.include_router(feedback.patient_router)
+    api.include_router(feedback.physio_router)
+    api.include_router(feedback.admin_router)
     app.include_router(api)
 
     @app.get("/health", tags=["meta"])

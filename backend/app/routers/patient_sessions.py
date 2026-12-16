@@ -13,6 +13,7 @@ from app.session_schemas import (
     RepetitionOut,
     SessionBrief,
     SessionDetail,
+    SessionEndIn,
     SessionOut,
     SessionStart,
 )
@@ -77,9 +78,17 @@ def get_session(session_id: uuid.UUID, patient: ConsentedPatient, db: DbSession)
 
 @router.post("/sessions/{session_id}/end", response_model=SessionOut)
 def end_session(
-    session_id: uuid.UUID, patient: ConsentedPatient, request: Request, db: DbSession
+    session_id: uuid.UUID,
+    patient: ConsentedPatient,
+    request: Request,
+    db: DbSession,
+    body: SessionEndIn | None = None,
 ) -> SessionOut:
-    session = session_service.end(db, patient, session_id, client_ip(request))
+    """Ends the session. The app may send how quickly each repetition's
+    feedback appeared; an older app sends nothing, which is fine."""
+    session = session_service.end(
+        db, patient, session_id, client_ip(request), body.feedback_ms if body is not None else None
+    )
     return session_service.to_out(db, session)
 
 

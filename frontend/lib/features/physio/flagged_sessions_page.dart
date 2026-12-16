@@ -35,6 +35,12 @@ class _FlaggedSessionsPageState extends ConsumerState<FlaggedSessionsPage> {
     context,
     patientName: entry.patient.fullName,
     load: () => ref.read(physioRepositoryProvider).session(entry.session.id),
+    onLabel: (repetition, label) async {
+      final physio = ref.read(physioRepositoryProvider);
+      label == null
+          ? await physio.removeLabel(repetition.id)
+          : await physio.labelRepetition(repetition.id, label);
+    },
     footer: (dialogContext, session) =>
         _ReviewFooter(session: session, onReviewed: _refresh),
   );
