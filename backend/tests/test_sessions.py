@@ -11,9 +11,9 @@ from tests.conftest import CHECK, bearer, sign_in
 
 NOBODY = "00000000-0000-0000-0000-000000000000"
 SESSIONS = "/api/v1/patient/sessions"
+# What Squats needs: the hip, knee and ankle of its counted knee angle (and of
+# its knee alignment check). Not the shoulders (app.pose.required_landmarks).
 LEGS = [
-    "left_shoulder",
-    "right_shoulder",
     "left_hip",
     "right_hip",
     "left_knee",
@@ -116,6 +116,8 @@ def test_requirements_follow_the_exercises_own_target_joints(client, make, case)
         "Arm Raise", target_joints=["shoulder", "elbow", "wrist"], checks=[{**CHECK, "key": "elbow_bend"}]
     )
     case.plan = case.assign("Week 2", arms)
+    # (An exercise the app cannot count needs its own target joints and its
+    # checks: no trunk added on top.)
     assert case.requirements().json()["required_landmarks"] == [
         "left_shoulder",
         "right_shoulder",
@@ -123,8 +125,6 @@ def test_requirements_follow_the_exercises_own_target_joints(client, make, case)
         "right_elbow",
         "left_wrist",
         "right_wrist",
-        "left_hip",
-        "right_hip",
     ]
 
 
@@ -420,7 +420,9 @@ def test_only_patients_start_sessions(client, make, case, role):
         (pose.FRONT_MIN_RATIO, []),
         (0.5, ["facing"]),  # turned partly away
         (0.05, ["facing"]),  # side-on to the camera
-        (None, ["facing"]),  # nothing said about it: never assumed
+        # Not measurable (shoulders or hips out of shot): not held against the
+        # patient; what is out of view is reported by the landmark check.
+        (None, []),
     ],
 )
 def test_an_exercise_done_facing_the_camera_is_refused_side_on(client, db, case, ratio, problems):
@@ -457,33 +459,19 @@ def test_a_patient_too_far_from_the_camera_is_asked_to_come_closer(db, case, tru
         assert response.status_code == 201, response.text
 
 
-@pytest.mark.parametrize(
-    ("exercise", "offset", "problems"),
-    [
-        ("Squats", 0.03, []),
-        ("Squats", 0.10, ["off_centre"]),  # a squat filmed at a slant shows false knee valgus
-        ("Arm Abduction", 0.10, []),  # the same slant barely changes an arm's angle
-        ("Arm Abduction", 0.20, ["off_centre"]),
-    ],
-)
-def test_a_patient_off_to_one_side_is_asked_to_move_to_the_middle(
-    client, make, db, exercise, offset, problems
-):
+@pytest.mark.parametrize(("exercise", "offset"), [("Squats", 0.10), ("Arm Abduction", 0.30)])
+def test_standing_off_the_middle_is_recorded_but_never_refused(client, make, db, exercise, offset):
+    """Team decision, 3 Dec 2026: off-centre no longer holds a session back
+    (app.pose), it is only recorded."""
     case = Case(client, make, exercise=exercise)
     required = case.requirements().json()
-    expected = pose.CENTRE_OFFSET_BY_EXERCISE.get(exercise.lower(), pose.MAX_CENTRE_OFFSET)
-    assert required["max_centre_offset"] == expected
-    assert required["min_trunk_size"] == pose.MIN_TRUNK_SIZE
     landmarks = dict.fromkeys(required["required_landmarks"], 0.93)
 
     response = case.start(good_setup(visibility=landmarks, centre_offset=offset))
 
-    if problems:
-        assert response.status_code == 422
-        assert response.json()["detail"]["problems"] == problems
-        assert sessions(db) == []
-    else:
-        assert response.status_code == 201, response.text
+    assert response.status_code == 201, response.text
+    [session] = sessions(db)
+    assert session.precheck["centre_offset"] == offset
 
 
 def test_the_unreliable_setups_of_the_camera_study_do_not_pass():

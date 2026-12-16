@@ -86,7 +86,7 @@ hold while the patient stands still:
 | Rule | Limit | Refused as | What the patient is told |
 |---|---|---|---|
 | Too far | The standing trunk (shoulders to hips) under **20%** of the picture's height, about 3.4 m from a laptop camera | `too_far` | "Come a little closer to the camera." |
-| Off to one side | The middle of the hips more than **15%** of the picture's width from its middle; **6%** for squats | `off_centre` | "Move a little to your left (or right), to the middle of the picture." |
+| Off to one side | The middle of the hips more than **15%** of the picture's width from its middle; **6%** for squats | ~~`off_centre`~~ recorded only, since 3 Dec 2026 (below) | "Move a little to your left (or right), to the middle of the picture." |
 
 The app sends the smallest trunk and the furthest offset seen during the
 hold (`trunk_size`, `centre_offset`), and the API judges them against the
@@ -116,3 +116,13 @@ that the setups this study found unreliable do not pass) and
 - **Real footage.** Recording one person near, far and turned (the task's
   original wording) would confirm the simulation; worth doing with the
   frame-rate measurements of SCRUM-343.
+
+## Off to one side: recorded, no longer refused (team decision, 3 Dec 2026)
+
+Standing off the middle of the picture no longer holds a session back: the
+camera check still measures it (`centre_offset`) and the session keeps it
+with the setup it started from, but there is no `off_centre` refusal and no
+"move to the middle" message. The limit mattered mainly because a squat
+filmed at a slant reads as knee valgus, and squat knee valgus no longer
+pauses a session (migration 0020); otherwise off-centre changes the angles
+by under 1 degree (above). Refusing it only stopped people exercising.

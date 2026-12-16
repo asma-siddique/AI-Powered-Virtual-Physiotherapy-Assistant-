@@ -72,7 +72,10 @@ HISTORY_LIMIT = 1000
 
 
 def _required(target_joints: list[str], checks: list[dict], exercise_slug: str) -> list[str]:
-    return pose.required_landmarks(target_joints, [check["key"] for check in checks], exercise_slug)
+    """What the camera must see for this exercise: its counted angle and
+    its validated checks (app.pose.required_landmarks)."""
+    validated = [check["key"] for check in checks if severity.is_validated(check)]
+    return pose.required_landmarks(target_joints, validated, exercise_slug)
 
 
 def _current_item(db: Session, patient: Account, item_id: uuid.UUID) -> tuple[PlanExercise, ExerciseTemplate]:
@@ -587,6 +590,10 @@ def start(
             "hold_ms": pose.HOLD_MS,
             "camera_view": template.camera_view,
             "shoulder_ratio": evidence.shoulder_ratio,
+            # Recorded, not refused (app.pose): how close and how far off the
+            # middle the patient stood, for a physiotherapist reading the session.
+            "trunk_size": evidence.trunk_size,
+            "centre_offset": evidence.centre_offset,
         },
     )
     db.add(session)
