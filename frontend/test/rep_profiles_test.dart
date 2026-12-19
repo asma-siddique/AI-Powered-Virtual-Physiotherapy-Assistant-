@@ -142,14 +142,53 @@ void main() {
   });
 
   group('Counting profiles', () {
-    test('Leg Abduction counts the leg moving out about 20 degrees', () {
+    test('Leg Abduction counts a leg moving out 20 degrees or more', () {
       final profile = repProfiles['leg-abduction']!;
-      // Standing is about 173 at the hip; 150 is a little over 20 degrees out.
-      expect(countReps(profile, [...cycle(173, 150), ...cycle(173, 150)]), 2);
+      expect(profile.joint, thighsJoint);
+      // The thighs are about 0 degrees apart standing.
+      expect(countReps(profile, [...cycle(2, 35), ...cycle(2, 25)]), 2);
       // A small sway of the leg is not a repetition.
-      expect(countReps(profile, cycle(173, 160)), 0);
-      // The standing leg stays near rest, so the moving one is followed.
-      expect(profile.signal(173, 150), 150);
+      expect(countReps(profile, cycle(2, 15)), 0);
+    });
+
+    test('Leg Abduction is followed by the angle between the thighs, from '
+        'the hips and knees alone', () {
+      // Front view; the right leg (on the left of the picture) moves out.
+      PoseFrame legOut(double timeMs, double degrees) {
+        final r = degrees * math.pi / 180;
+        final points = <String, (double, double)>{
+          'left_hip': (0.55, 0.5),
+          'left_knee': (0.55, 0.7),
+          'right_hip': (0.45, 0.5),
+          'right_knee': (0.45 - 0.2 * math.sin(r), 0.5 + 0.2 * math.cos(r)),
+        };
+        return PoseFrame(
+          timeMs: timeMs,
+          brightness: 0.6,
+          landmarks: {
+            for (final name in poseLandmarkNames)
+              name: points.containsKey(name)
+                  ? Landmark(points[name]!.$1, points[name]!.$2, 0.95)
+                  // Face, shoulders and ankles out of view.
+                  : const Landmark(0.5, 0.1, 0.1),
+          },
+        );
+      }
+
+      expect(
+        thighSpread(
+          legOut(0, 30).landmarks,
+          aspectRatio: 1,
+          minVisibility: 0.6,
+        ),
+        closeTo(30, 1e-6),
+      );
+      final legs = engine('leg-abduction', const ['hip', 'knee'], const []);
+      final drafts = run(legs, [
+        for (final (i, degrees) in [...cycle(0, 30), ...cycle(0, 30)].indexed)
+          legOut(i * 100.0, degrees),
+      ]);
+      expect(drafts, hasLength(2));
     });
 
     test('Leg Lunge counts the front knee bending towards a right angle', () {

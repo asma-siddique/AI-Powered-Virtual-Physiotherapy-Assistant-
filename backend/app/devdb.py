@@ -4,6 +4,7 @@ project just to run the API. Production and CI use DATABASE_URL instead."""
 import contextlib
 import logging
 import os
+import socket
 import subprocess
 import time
 from collections.abc import Iterator
@@ -63,11 +64,42 @@ def _start_server(data_dir: Path) -> object:
     raise AssertionError("unreachable")
 
 
+def _accepts_connections(port: int) -> bool:
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), timeout=2):
+        return True
+    return False
+
+
+def clear_stale_lock(data_dir: Path) -> bool:
+    """Moves aside a postmaster.pid left by a Postgres that is no longer
+    running (the laptop was restarted or the process was killed). pgserver
+    trusts a lock file that says "ready" and connects to its port, so a stale
+    one made every start fail with a connection timeout. Only a lock that says
+    "ready" and whose port no longer answers is moved: one that is still
+    starting is left alone. Returns True when it moved one."""
+    lock = data_dir / "postmaster.pid"
+    try:
+        lines = lock.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    # Line 4 is the port and line 8 the status (Postgres' own layout).
+    if len(lines) < 8 or lines[7].strip() != "ready" or not lines[3].strip().isdigit():
+        return False
+    if _accepts_connections(int(lines[3])):
+        return False
+    with contextlib.suppress(OSError):
+        lock.replace(data_dir / "postmaster.pid.stale")
+        log.warning("Local database was not shut down cleanly; cleared its stale lock file")
+        return True
+    return False
+
+
 def start_embedded_postgres(data_dir: Path, database: str) -> str:
     data_dir = data_dir.expanduser().resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     key = str(data_dir)
     if key not in _servers:
+        clear_stale_lock(data_dir)
         with _working_directory(data_dir.parent):
             _servers[key] = _start_server(data_dir)
     base_uri: str = _servers[key].get_uri()

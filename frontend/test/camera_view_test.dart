@@ -107,7 +107,10 @@ void main() {
       );
 
       expect(reading.missing, ['left_knee', 'right_knee']);
-      expect(reading.guidance, 'Step back so your legs are visible.');
+      expect(
+        reading.guidance,
+        'Your knees are not visible. Please adjust your camera or step back a little.',
+      );
     });
 
     test('what is wrong with the body is said before which way to face', () {
@@ -116,7 +119,10 @@ void main() {
         needs(CameraView.front),
       );
 
-      expect(reading.guidance, 'Step back so your feet are visible.');
+      expect(
+        reading.guidance,
+        'Your ankles are not visible. Please adjust your camera or step back a little.',
+      );
     });
 
     test('the evidence carries the ratio furthest from what is needed', () {
@@ -141,7 +147,10 @@ void main() {
         ..add(frame(1000));
       expect(tracker.progress, greaterThan(0));
 
-      tracker.add(frame(1200, sideOn: true));
+      // Turned away for longer than a flicker (PrecheckTracker.lostAfterMs).
+      tracker
+        ..add(frame(1200, sideOn: true))
+        ..add(frame(1900, sideOn: true));
 
       expect(tracker.progress, 0);
       expect(tracker.ready, isFalse);

@@ -267,8 +267,10 @@ With the embedded database, the API applies new migrations by itself each time i
 ```bash
 cd frontend
 flutter pub get
-flutter run -d chrome
+flutter run -d chrome --release
 ```
+
+**Use `--release` for any real session or demo.** Plain `flutter run -d chrome` is a debug build: good for hot reload while editing screens, but several times slower. Measured on the team's laptop with a recorded REHAB24-6 squat (640x360) in place of the webcam, on the camera-check screen: about 6 frames a second in debug, below the 10 the app needs to count repetitions (the orange "Your device cannot follow you closely enough" message, SCRUM-345); 10 in release; 12.4 in release once the screen stopped redrawing blur effects over the live picture. The app counts down to 6 frames a second (docs/slow-tracking.md), and standing off the middle of the picture no longer stops a session (docs/camera-setup-study.md). The pose model runs on the browser's main thread, the same one that draws the page, so anything that slows the page slows tracking.
 
 Run `tool/fetch_pose_assets.sh` once (from `frontend/`, in Git Bash) before a demo. It downloads the pose tracker (MediaPipe Tasks Vision and the pose model, both Apache-2.0, about 25 MB, kept out of the repository) into `web/pose/`. With it, a session starts without the internet; without it, the app downloads the same files every time a session opens. `physioPose.status().loadedFrom` in the browser console says which was used.
 

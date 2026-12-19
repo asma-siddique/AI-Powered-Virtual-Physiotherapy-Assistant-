@@ -267,7 +267,7 @@ void main() {
         armFrame(0, hidden: {'left_hip', 'right_hip'}),
       );
       expect(spokenCoach.said, hasLength(1));
-      expect(spokenCoach.said.single, contains('Step back'));
+      expect(spokenCoach.said.single, contains('hips are not visible'));
 
       await passCheck(tester, opened.camera);
 

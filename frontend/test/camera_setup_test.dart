@@ -66,17 +66,15 @@ void main() {
     expect(reading.guidance, 'Come a little closer to the camera.');
   });
 
-  test('off to one side: told which way to move', () {
-    // The picture is mirrored: the screen's right is the patient's right.
-    final right = judgeSetup(placed(0, shift: 0.1), squatNeeds());
-    expect(right.centred, isFalse);
-    expect(right.guidance, contains('Move a little to your left'));
-
-    final left = judgeSetup(placed(0, shift: -0.1), squatNeeds());
-    expect(left.guidance, contains('Move a little to your right'));
-
-    // A little off is fine.
-    expect(judgeSetup(placed(0, shift: 0.04), squatNeeds()).ok, isTrue);
+  test('off to one side is measured but never holds the patient back', () {
+    // Team decision, 3 Dec 2026: off-centre is recorded, not refused.
+    for (final shift in [0.1, -0.1, 0.3]) {
+      final reading = judgeSetup(placed(0, shift: shift), squatNeeds());
+      expect(reading.centred, isFalse);
+      expect(reading.ok, isTrue);
+      expect(reading.guidance, isNull);
+    }
+    expect(judgeSetup(placed(0, shift: 0.04), squatNeeds()).centred, isTrue);
   });
 
   test('the evidence carries the smallest trunk and the furthest offset', () {

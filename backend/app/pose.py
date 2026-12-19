@@ -52,8 +52,34 @@ JOINT_LANDMARKS = {
 }
 KNOWN_JOINTS = tuple(JOINT_LANDMARKS)
 
-# Always needed: every joint angle is measured against the trunk.
+# Asked for only when nothing else is: an exercise this version cannot count
+# and has no validated check for still needs someone in the picture.
 _TRUNK = ("left_shoulder", "right_shoulder", "left_hip", "right_hip")
+
+# The three points an angle at each joint is measured from, without the side
+# (the same as app.pose_features.JOINT_TRIPLETS; a test holds them equal).
+ANGLE_PARTS = {
+    "shoulder": ("hip", "shoulder", "elbow"),
+    "elbow": ("shoulder", "elbow", "wrist"),
+    "hip": ("shoulder", "hip", "knee"),
+    "knee": ("hip", "knee", "ankle"),
+    "ankle": ("knee", "ankle", "foot_index"),
+}
+
+# The joint whose angle the app counts each exercise's repetitions by
+# (frontend rep_counter.dart, repProfiles; a test holds them equal).
+COUNTING_JOINT = {
+    "arm-abduction": "shoulder",
+    # Not a joint: the angle between the two thighs (rep_counter.dart
+    # thighsJoint, pose_features.dart thighSpread), from both hips and knees.
+    "leg-abduction": "thighs",
+    "leg-lunge": "knee",
+    "push-ups": "elbow",
+    "squats": "knee",
+}
+
+# What each counted measure is taken from: a joint's angle, or both thighs.
+_COUNTED_PARTS = {**ANGLE_PARTS, "thighs": ("hip", "knee")}
 
 # How confident the pose model must be that a landmark is in view (0 to 1).
 MIN_VISIBILITY = 0.6
@@ -94,7 +120,13 @@ MAX_CENTRE_OFFSET = 0.15
 # deviation by 2.9; at 6, by 5.9 and 6.7; at 4, by 13.2 and 11.0
 # (app/camera_study.py, frame_rate_study; docs/slow-tracking.md). Below this
 # the app stops counting and the API refuses to judge.
-MIN_FRAME_RATE = 10.0
+#
+# 6, not 10 (team decision, 3 Dec 2026): at 10 a laptop that tracks 6 to 10
+# frames a second (the team's own) counted nothing at all. At 6 the peak is
+# under-read by about 6 degrees, the same size as the camera's own tracking
+# noise (5 to 7 degrees, docs/camera-setup-study.md), so it adds no error of a
+# new size; below 6 the error grows fast (13 degrees at 4).
+MIN_FRAME_RATE = 6.0
 CENTRE_OFFSET_BY_EXERCISE = {"squats": 0.06}
 
 
@@ -103,9 +135,12 @@ def max_centre_offset(exercise_slug: str) -> float:
 
 
 def facing_ok(view: str, shoulder_ratio: float | None) -> bool:
-    """Whether the patient faces the camera the way the exercise needs."""
+    """Whether the patient faces the camera the way the exercise needs. Not
+    measurable (both shoulders and both hips are needed) is not a reason to
+    refuse: what is not in view is reported by the landmark check, and a
+    "turn round" message would not help anyone whose hips are out of shot."""
     if shoulder_ratio is None:
-        return False
+        return True
     if view == "side":
         return shoulder_ratio <= SIDE_MAX_RATIO
     return shoulder_ratio >= FRONT_MIN_RATIO
@@ -142,21 +177,33 @@ DEPTH_CHECK_JOINTS = {
 def required_landmarks(
     target_joints: list[str], check_keys: Iterable[str] = (), exercise_slug: str = ""
 ) -> list[str]:
-    """Landmarks that must be visible for an exercise with these target joints
-    and these checks, in the pose model's own order. A check that could never
-    be measured would silently never give feedback, so what it needs is asked
-    for before the session starts."""
-    needed = set(_TRUNK)
-    joints = list(target_joints)
+    """The landmarks an exercise cannot do without, in the pose model's own
+    order: the three points of the angle its repetitions are counted by, and
+    what each of the given checks measures. Pass only the checks that speak
+    to the patient (the validated ones, app.severity): a review-only check is
+    measured whenever its landmarks happen to be in view, but never stops
+    anyone starting. Nothing else is asked for: not the face, not the hands,
+    not the legs of an arm exercise, not the whole body.
+
+    An exercise this version cannot count (one an admin added) needs its
+    target joints instead; one that would need nothing at all still needs
+    someone in the picture, so the trunk."""
+    needed: set[str] = set()
+    counting = COUNTING_JOINT.get(exercise_slug)
+    parts = list(_COUNTED_PARTS[counting]) if counting else []
+    if counting is None:
+        for joint in target_joints:
+            parts += [joint] if joint in JOINT_LANDMARKS else []
     for key in check_keys:
         if key == "depth":
-            joints += DEPTH_CHECK_JOINTS.get(exercise_slug, ())
+            parts += DEPTH_CHECK_JOINTS.get(exercise_slug, ())
         else:
-            joints += CHECK_JOINTS.get(key, ())
-    for joint in joints:
-        # A joint name this version does not know adds nothing rather than
-        # blocking the patient: the trunk is always required.
-        needed.update(JOINT_LANDMARKS.get(joint, ()))
+            parts += CHECK_JOINTS.get(key, ())
+    for part in parts:
+        needed.update((f"left_{part}", f"right_{part}") if part != "nose" else ("nose",))
+    needed &= set(LANDMARKS)
+    if not needed:
+        needed = set(_TRUNK)
     return [name for name in LANDMARKS if name in needed]
 
 
@@ -174,7 +221,7 @@ def precheck_problems(
     exercise_slug: str = "",
 ) -> list[str]:
     """Why the submitted camera check does not pass; empty when it does.
-    "lighting", "steady", "facing", "too_far", "off_centre", or
+    "lighting", "steady", "facing", "too_far", or
     "landmark:<name>" for each one not
     clearly in view. From the side the far half of the body is hidden, so a
     joint passes when either side of it is clearly in view."""
@@ -194,8 +241,10 @@ def precheck_problems(
     # refused for leaving them out.
     if trunk_size is not None and trunk_size < MIN_TRUNK_SIZE:
         problems.append("too_far")
-    if centre_offset is not None and centre_offset > max_centre_offset(exercise_slug):
-        problems.append("off_centre")
+    # How far off the middle the patient stands is recorded, not refused
+    # (team decision, 3 Dec 2026): it mattered because a squat filmed at a
+    # slant reads as knee valgus, and knee valgus no longer pauses a session
+    # (migration 0020), so refusing it only stopped people exercising.
     if held_ms < HOLD_MS:
         problems.append("steady")
     return problems
