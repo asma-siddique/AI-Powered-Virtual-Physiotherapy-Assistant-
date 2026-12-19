@@ -90,7 +90,7 @@ void main() {
   });
 
   test('the limits come from the server', () {
-    final read = PrecheckRequirements.fromJson({
+    final json = <String, dynamic>{
       'item_id': 'item-0',
       'exercise': {
         'id': squats.id,
@@ -112,7 +112,16 @@ void main() {
       'hold_ms': 1500,
       'min_trunk_size': 0.2,
       'max_centre_offset': 0.06,
-    });
+      'out_of_view_pause_ms': 10000,
+    };
+    final read = PrecheckRequirements.fromJson(json);
     expect((read.minTrunkSize, read.maxCentreOffset), (0.2, 0.06));
+    expect(read.outOfViewPauseMs, 10000);
+
+    // A server that does not say never pauses a patient out of view.
+    final older = PrecheckRequirements.fromJson(
+      {...json}..remove('out_of_view_pause_ms'),
+    );
+    expect(older.outOfViewPauseMs, 0);
   });
 }

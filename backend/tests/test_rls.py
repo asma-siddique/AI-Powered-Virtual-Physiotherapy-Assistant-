@@ -49,6 +49,7 @@ PROTECTED = {
     "prescription_edits",
     "reminder_settings",
     "repetition_labels",
+    "session_pauses",
     "session_reminders",
     "session_repetitions",
 }

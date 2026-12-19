@@ -37,11 +37,14 @@ from app.models import (
     ExerciseTemplate,
     PatientAssignment,
     PlanExercise,
+    SessionPause,
     SessionRepetition,
 )
 from app.session_schemas import (
     MAX_SERIES_FRAMES,
     PainIn,
+    PauseDetail,
+    PauseIn,
     PauseOut,
     PrecheckEvidence,
     PrecheckRequirements,
@@ -64,6 +67,16 @@ ENDED = (COMPLETED, ABANDONED)
 
 # Why a session is in the physiotherapist's flagged queue.
 FLAG_RED, FLAG_LOW_SCORE = "red", "low_score"
+# How long a patient may stay out of the camera's view during a session before
+# it pauses. The app measures the time; the server keeps the limit, tells the
+# app, and checks what the app reports against it.
+OUT_OF_VIEW_PAUSE_MS = 10_000
+OUT_OF_VIEW, RESUMED, SESSION_ENDED = "out_of_view", "resumed", "session_ended"
+# What the patient is told, by the server, while an out-of-view pause lasts.
+OUT_OF_VIEW_MESSAGE = (
+    "You stepped out of the camera's view, so your session is paused and nothing is being "
+    "counted. Step back into position and it will carry on."
+)
 # How long after a session starts its pain rating can still be changed.
 PAIN_WINDOW = timedelta(hours=24)
 # The most sessions one history request returns: far more than a year of
@@ -121,18 +134,31 @@ def requirements(db: Session, patient: Account, item_id: uuid.UUID) -> PrecheckR
         min_trunk_size=pose.MIN_TRUNK_SIZE,
         max_centre_offset=pose.max_centre_offset(template.slug),
         min_frame_rate=pose.MIN_FRAME_RATE,
+        out_of_view_pause_ms=OUT_OF_VIEW_PAUSE_MS,
     )
 
 
 def _pause_of(repetition: SessionRepetition) -> PauseOut:
     worst = repetition.feedback[0]
-    return PauseOut(repetition_id=repetition.id, check=worst["check"], message=worst["message"])
+    return PauseOut(reason="red", repetition_id=repetition.id, check=worst["check"], message=worst["message"])
+
+
+def _open_pause(db: Session, session: ExerciseSession) -> SessionPause | None:
+    """The session's pause that has not ended yet, if any (at most one)."""
+    return db.execute(
+        select(SessionPause).where(SessionPause.session_id == session.id, SessionPause.ended_at.is_(None))
+    ).scalar_one_or_none()
 
 
 def _pause(db: Session, session: ExerciseSession) -> PauseOut | None:
-    """The RED repetition a paused session is waiting on."""
+    """What a paused session is waiting on: its open pause (the patient was out
+    of view), or else the RED repetition not yet acknowledged. A session never
+    waits on both: neither can start while it is already paused."""
     if session.status != PAUSED:
         return None
+    waiting = _open_pause(db, session)
+    if waiting is not None:
+        return PauseOut(reason=waiting.reason, pause_id=waiting.id, message=OUT_OF_VIEW_MESSAGE)
     repetition = db.execute(
         select(SessionRepetition)
         .where(
@@ -218,6 +244,11 @@ def _close(db: Session, session: ExerciseSession, status_: str, patient: Account
     anything still waiting to be judged."""
     session.status = status_
     session.ended_at = clock.utcnow()
+    # A pause still open ends with the session: the review shows the patient
+    # never came back into view.
+    waiting = _open_pause(db, session)
+    if waiting is not None:
+        waiting.ended_at, waiting.outcome = session.ended_at, SESSION_ENDED
     rows = list(
         db.execute(
             select(
@@ -453,6 +484,21 @@ def detail(db: Session, session: ExerciseSession, *, staff: bool = False) -> Ses
                 label=validation_service.label_out(db, labels.get(repetition.id)) if staff else None,
             )
             for repetition, kept in repetitions
+        ],
+        pauses=[
+            PauseDetail(
+                id=pause.id,
+                reason=pause.reason,
+                started_at=pause.started_at,
+                out_of_view_ms=pause.out_of_view_ms,
+                ended_at=pause.ended_at,
+                outcome=pause.outcome,
+            )
+            for pause in db.execute(
+                select(SessionPause)
+                .where(SessionPause.session_id == session.id)
+                .order_by(SessionPause.started_at)
+            ).scalars()
         ],
     )
 
@@ -948,6 +994,116 @@ def acknowledge(
         target_type="exercise_session",
         target_id=session.id,
         detail={"repetition_id": str(repetition.id), "check": repetition.feedback[0]["check"]},
+        ip=ip,
+    )
+    db.commit()
+    return session
+
+
+def _not_due_yet(db: Session, session: ExerciseSession) -> str | None:
+    """Why stepping out of view does not pause this session now, or None when
+    it does. Not after the last set, and not during the rest the prescription
+    gives between sets: the patient may step away then. The rest is counted
+    from when the set's last repetition was stored."""
+    last = db.execute(
+        select(SessionRepetition)
+        .where(SessionRepetition.session_id == session.id)
+        .order_by(SessionRepetition.set_number.desc(), SessionRepetition.rep_number.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if last is None or last.rep_number < session.reps:
+        return None
+    if last.set_number >= session.sets:
+        return "Every set is done, so stepping out of view does not pause the session."
+    if clock.utcnow() < last.created_at + timedelta(seconds=session.rest_seconds):
+        return "You are resting between sets, so stepping out of view does not pause the session."
+    return None
+
+
+def pause(
+    db: Session, patient: Account, session_id: uuid.UUID, sent: PauseIn, ip: str | None
+) -> ExerciseSession:
+    """Pauses a session because the patient stayed out of the camera's view,
+    and keeps the pause for the physiotherapist's review. The app measures how
+    long; the server decides whether that is long enough. Asking again while
+    the session is already paused changes nothing."""
+    # The lock makes "check and pause" one step: two requests arriving
+    # together cannot both open a pause.
+    session = own_session(db, patient, session_id, lock=True)
+    if session.status == PAUSED:
+        # A retry after a lost reply, or a RED pause already in place: that
+        # one stays, and the reply says what the session is waiting on.
+        return session
+    if session.status != ACTIVE:
+        raise errors.conflict("session_not_active", "This session has already ended.")
+    if sent.out_of_view_ms < OUT_OF_VIEW_PAUSE_MS:
+        raise errors.conflict(
+            "pause_not_due",
+            f"A session pauses after {OUT_OF_VIEW_PAUSE_MS // 1000} seconds out of view.",
+            out_of_view_pause_ms=OUT_OF_VIEW_PAUSE_MS,
+        )
+    why_not = _not_due_yet(db, session)
+    if why_not is not None:
+        raise errors.conflict("pause_not_due", why_not)
+
+    waiting = SessionPause(
+        id=uuid.uuid4(),
+        session_id=session.id,
+        reason=sent.reason,
+        started_at=clock.utcnow(),
+        out_of_view_ms=sent.out_of_view_ms,
+    )
+    db.add(waiting)
+    # In the same transaction as the pause: a session is never paused without
+    # its reason stored, nor the other way round.
+    session.status = PAUSED
+    db.flush()
+    audit.record(
+        db,
+        "session.paused",
+        actor_id=patient.id,
+        target_type="exercise_session",
+        target_id=session.id,
+        detail={"reason": sent.reason, "pause_id": str(waiting.id), "out_of_view_ms": sent.out_of_view_ms},
+        ip=ip,
+    )
+    db.commit()
+    return session
+
+
+def resume(
+    db: Session, patient: Account, session_id: uuid.UUID, pause_id: uuid.UUID, ip: str | None
+) -> ExerciseSession:
+    """The patient is back in position: the pause ends and the session carries
+    on. The pause is kept, with when it ended, for the physiotherapist's review.
+    Asking again after it has ended changes nothing."""
+    session = own_session(db, patient, session_id, lock=True)
+    waiting = db.execute(
+        select(SessionPause).where(SessionPause.id == pause_id, SessionPause.session_id == session.id)
+    ).scalar_one_or_none()
+    if waiting is None:
+        raise errors.conflict("wrong_pause", "That is not a pause of this session.")
+    if waiting.ended_at is not None:
+        # Resuming twice (a retry after a lost reply) changes nothing.
+        return session
+    if session.status != PAUSED:
+        # Never brings an ended session back to life.
+        raise errors.conflict("session_not_paused", "This session is not paused.")
+
+    waiting.ended_at = clock.utcnow()
+    waiting.outcome = RESUMED
+    session.status = ACTIVE
+    audit.record(
+        db,
+        "session.resumed",
+        actor_id=patient.id,
+        target_type="exercise_session",
+        target_id=session.id,
+        detail={
+            "reason": waiting.reason,
+            "pause_id": str(waiting.id),
+            "paused_ms": int((waiting.ended_at - waiting.started_at).total_seconds() * 1000),
+        },
         ip=ip,
     )
     db.commit()

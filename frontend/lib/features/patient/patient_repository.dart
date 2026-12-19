@@ -115,6 +115,34 @@ class PatientRepository {
         as Map<String, dynamic>,
   );
 
+  /// Asks the server to pause the session because the camera has not seen
+  /// the patient for [outOfViewMs] milliseconds. The server decides: when it
+  /// is not long enough yet, or the patient is resting between sets, it
+  /// answers `pause_not_due` (an [ApiException]) and the session carries on.
+  Future<ExerciseSession> pauseOutOfView({
+    required String sessionId,
+    required int outOfViewMs,
+  }) async => ExerciseSession.fromJson(
+    await _api.post(
+          '/patient/sessions/$sessionId/pauses',
+          body: {
+            'reason': SessionPause.outOfView,
+            'out_of_view_ms': outOfViewMs,
+          },
+        )
+        as Map<String, dynamic>,
+  );
+
+  /// Ends an out-of-view pause because the patient is back in position. The
+  /// pause stays on record for the physiotherapist.
+  Future<ExerciseSession> resumePause({
+    required String sessionId,
+    required String pauseId,
+  }) async => ExerciseSession.fromJson(
+    await _api.post('/patient/sessions/$sessionId/pauses/$pauseId/resume')
+        as Map<String, dynamic>,
+  );
+
   /// The patient's finished sessions, most recent first, optionally for one
   /// exercise and for sessions started from [since] and before [until].
   Future<List<SessionBrief>> sessions({
