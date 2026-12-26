@@ -99,6 +99,28 @@ Physiotherapist endpoints answer 403 `physiotherapist_pending` or
 `frontend/test/physio_applications_test.dart` and the onboarding tests in
 `frontend/test/auth_flow_test.dart`.
 
+## Out-of-view pause
+
+On the live session screen, a patient out of the camera's view for 10
+seconds is paused; a second back in view ends the pause and the 3-2-1
+countdown restarts counting. The live panel shows a "Session paused" card
+with the server's message and the status reads "Paused: out of view"; the
+red safety panel is for RED repetitions only. The session's detail, opened
+from Session History or Flagged Sessions, lists each pause under **Pauses**.
+Table, rules and row-level security: migration `0027_session_pauses.py`.
+
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /api/v1/patient/plan/items/{id}/precheck` | Patient | Now also `out_of_view_pause_ms` (10000) |
+| `POST /api/v1/patient/sessions/{id}/pauses` | Patient | `{reason: "out_of_view", out_of_view_ms}`; pauses the session. 409 `pause_not_due` below the limit, while resting or after the last set; `session_not_active` once ended |
+| `POST /api/v1/patient/sessions/{id}/pauses/{pause_id}/resume` | Patient | Ends the pause; asking twice changes nothing. 409 `wrong_pause`, `session_not_paused` |
+| `GET /api/v1/patient/sessions/{id}/detail`, `GET /api/v1/physio/sessions/{id}` | Patient, physiotherapist | Now also `pauses`: reason, start, time out of view, end and outcome (`resumed` or `session_ended`) |
+
+A session's `pause` now also says its `reason` (`red` or `out_of_view`) and,
+out of view, its `pause_id`. Tests: `backend/tests/test_session_pauses.py`,
+`frontend/test/out_of_view_watch_test.dart` and
+`frontend/test/out_of_view_pause_test.dart`.
+
 ## Still left
 
 From the Jira plan, not built yet:

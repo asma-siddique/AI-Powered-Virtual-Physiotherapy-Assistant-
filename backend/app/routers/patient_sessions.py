@@ -8,6 +8,7 @@ from app.deps import ConsentedPatient, DbSession, client_ip
 from app.session_schemas import (
     Acknowledge,
     PainIn,
+    PauseIn,
     PrecheckRequirements,
     RepetitionIn,
     RepetitionOut,
@@ -124,4 +125,26 @@ def acknowledge_pause(
     """The patient has read the corrective message of the RED repetition that
     paused the session, which lets it carry on."""
     session = session_service.acknowledge(db, patient, session_id, body.repetition_id, client_ip(request))
+    return session_service.to_out(db, session)
+
+
+@router.post("/sessions/{session_id}/pauses", response_model=SessionOut)
+def pause_session(
+    session_id: uuid.UUID, body: PauseIn, patient: ConsentedPatient, request: Request, db: DbSession
+) -> SessionOut:
+    """The app has not seen the patient for a while. The server pauses the
+    session when that is long enough and the patient is not resting between
+    sets, and keeps the pause for the physiotherapist. The reply's `pause` says
+    what the session is waiting on."""
+    session = session_service.pause(db, patient, session_id, body, client_ip(request))
+    return session_service.to_out(db, session)
+
+
+@router.post("/sessions/{session_id}/pauses/{pause_id}/resume", response_model=SessionOut)
+def resume_session(
+    session_id: uuid.UUID, pause_id: uuid.UUID, patient: ConsentedPatient, request: Request, db: DbSession
+) -> SessionOut:
+    """The patient is back in position, so the pause ends and the session
+    carries on. The pause stays on record for the physiotherapist."""
+    session = session_service.resume(db, patient, session_id, pause_id, client_ip(request))
     return session_service.to_out(db, session)

@@ -154,11 +154,13 @@ List<RepetitionDraft> feed(LiveSessionEngine engine, List<PoseFrame> frames) =>
     [for (final frame in frames) ?engine.add(frame, frame.timeMs)];
 
 /// Jane starts a session of Arm Abduction: two sets of three, with
-/// [restSeconds] of rest between them.
+/// [restSeconds] of rest between them. Out of view for [outOfViewPauseMs],
+/// the session pauses; by default it never does.
 Future<({FakeCamera camera, FakePatientRepository patient})> startArmSession(
   WidgetTester tester, {
   FakePatientRepository? patient,
   int restSeconds = 30,
+  int outOfViewPauseMs = 0,
   VoiceMuteStore? muteStore,
   Size size = const Size(1400, 1100),
 }) async {
@@ -176,6 +178,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> startArmSession(
       minVisibility: 0.6,
       minBrightness: 0.25,
       holdMs: 1500,
+      outOfViewPauseMs: outOfViewPauseMs,
     );
   final opened = await openSession(
     tester,

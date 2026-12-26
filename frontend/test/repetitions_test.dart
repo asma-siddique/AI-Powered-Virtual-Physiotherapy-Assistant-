@@ -377,6 +377,111 @@ void main() {
       expect(after.pause, isNull);
     });
 
+    test('a RED pause from an older server, which sends no reason, reads '
+        'as RED', () {
+      final pause = SessionPause.fromJson(
+        session['pause'] as Map<String, dynamic>,
+      )!;
+
+      expect(pause.reason, SessionPause.red);
+      expect(pause.isOutOfView, isFalse);
+      expect(pause.pauseId, isNull);
+    });
+
+    test('an out-of-view pause names itself, not a repetition', () {
+      final pause = SessionPause.fromJson(const {
+        'reason': 'out_of_view',
+        'repetition_id': null,
+        'check': null,
+        'pause_id': 'pause-1',
+        'message': 'Step back into position and it will carry on.',
+      })!;
+
+      expect(pause.isOutOfView, isTrue);
+      expect((pause.repetitionId, pause.check), (null, null));
+      expect(pause.pauseId, 'pause-1');
+      expect(pause.message, 'Step back into position and it will carry on.');
+    });
+
+    test('out of view, the app asks the server to pause, saying for how '
+        'long', () async {
+      late http.Request seen;
+      final repository = await _repository((request) async {
+        seen = request;
+        return _json({
+          ...session,
+          'pause': {
+            'reason': 'out_of_view',
+            'repetition_id': null,
+            'check': null,
+            'pause_id': 'pause-1',
+            'message': 'Step back into position and it will carry on.',
+          },
+        }, 200);
+      });
+
+      final paused = await repository.pauseOutOfView(
+        sessionId: 'session-1',
+        outOfViewMs: 10400,
+      );
+
+      expect(seen.method, 'POST');
+      expect(
+        seen.url.toString(),
+        'http://api.test/api/v1/patient/sessions/session-1/pauses',
+      );
+      expect(jsonDecode(seen.body), {
+        'reason': 'out_of_view',
+        'out_of_view_ms': 10400,
+      });
+      expect(paused.isPaused, isTrue);
+      expect(paused.pause!.isOutOfView, isTrue);
+      expect(paused.pause!.pauseId, 'pause-1');
+    });
+
+    test('the server decides when a pause is not due yet', () async {
+      final repository = await _repository(
+        (_) async => _json({
+          'detail': {
+            'code': 'pause_not_due',
+            'message': 'A session pauses after 10 seconds out of view.',
+            'out_of_view_pause_ms': 10000,
+          },
+        }, 409),
+      );
+
+      await expectLater(
+        repository.pauseOutOfView(sessionId: 'session-1', outOfViewMs: 4000),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.code, 'code', 'pause_not_due')
+              .having((e) => e.statusCode, 'statusCode', 409),
+        ),
+      );
+    });
+
+    test('back in view, the pause is ended by naming it', () async {
+      late http.Request seen;
+      final repository = await _repository((request) async {
+        seen = request;
+        return _json({...session, 'status': 'active', 'pause': null}, 200);
+      });
+
+      final after = await repository.resumePause(
+        sessionId: 'session-1',
+        pauseId: 'pause-1',
+      );
+
+      expect(seen.method, 'POST');
+      expect(
+        seen.url.toString(),
+        'http://api.test/api/v1/patient/sessions/session-1/pauses/pause-1/resume',
+      );
+      expect(seen.body, isEmpty);
+      expect(after.isPaused, isFalse);
+      expect(after.pause, isNull);
+    });
+
     test('a session from an older server still reads', () {
       final read = ExerciseSession.fromJson(const {
         'id': 'session-1',
@@ -426,6 +531,51 @@ void main() {
         throwsA(isA<ApiException>()),
       );
       expect(fake.storedRepetitions, isEmpty);
+    });
+
+    test('pauses out of view only past the limit, like the server', () async {
+      final fake = FakePatientRepository();
+
+      await expectLater(
+        fake.pauseOutOfView(sessionId: 'session-1', outOfViewMs: 9999),
+        throwsA(
+          isA<ApiException>().having((e) => e.code, 'code', 'pause_not_due'),
+        ),
+      );
+      final paused = await fake.pauseOutOfView(
+        sessionId: 'session-1',
+        outOfViewMs: 10400,
+      );
+
+      expect(fake.outOfViewReports, [9999, 10400]);
+      expect(paused.pause!.isOutOfView, isTrue);
+      expect(paused.pause!.message, FakePatientRepository.outOfViewMessage);
+    });
+
+    test('resumes a pause once, and refuses one it does not hold', () async {
+      final fake = FakePatientRepository();
+      final pauseId = (await fake.pauseOutOfView(
+        sessionId: 'session-1',
+        outOfViewMs: 10400,
+      )).pause!.pauseId!;
+
+      await expectLater(
+        fake.resumePause(sessionId: 'session-1', pauseId: 'pause-other'),
+        throwsA(
+          isA<ApiException>().having((e) => e.code, 'code', 'wrong_pause'),
+        ),
+      );
+      final resumed = await fake.resumePause(
+        sessionId: 'session-1',
+        pauseId: pauseId,
+      );
+      final again = await fake.resumePause(
+        sessionId: 'session-1',
+        pauseId: pauseId,
+      );
+
+      expect((resumed.isPaused, again.isPaused), (false, false));
+      expect(fake.resumed, [pauseId]);
     });
   });
 }

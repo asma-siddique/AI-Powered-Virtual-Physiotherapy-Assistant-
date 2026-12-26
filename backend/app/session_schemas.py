@@ -44,6 +44,8 @@ class PrecheckRequirements(BaseModel):
     max_centre_offset: float = 1.0
     # Below this many frames a second, repetitions are not judged.
     min_frame_rate: float = 0.0
+    # Out of the camera's view for this long, the session pauses. 0 never does.
+    out_of_view_pause_ms: int = 0
 
 
 class PrecheckEvidence(BaseModel):
@@ -98,11 +100,31 @@ class FeedbackItem(BaseModel):
     message: str
 
 
-class PauseOut(BaseModel):
-    """Why a session is paused. It resumes when this repetition is acknowledged."""
+class PauseIn(BaseModel):
+    """The app asks the server to pause a session, with what it measured. The
+    server decides whether the pause is due; the app's word is not enough."""
 
-    repetition_id: uuid.UUID
-    check: str
+    model_config = MEASUREMENTS_ONLY
+
+    # Only "out_of_view" for now; a pain stop or a manual pause may come later.
+    reason: Literal["out_of_view"]
+    # How long the camera had not seen the patient, in milliseconds.
+    out_of_view_ms: int = Field(ge=0, le=MAX_SESSION_MS)
+
+
+class PauseOut(BaseModel):
+    """Why a session is paused, and what lets it carry on.
+
+    red: a RED repetition; it resumes when that repetition is acknowledged.
+    out_of_view: the patient stayed out of the camera's view; it resumes when
+    they are back in position."""
+
+    reason: Literal["red", "out_of_view"] = "red"
+    # Set for a RED pause: the repetition to acknowledge, and its check.
+    repetition_id: uuid.UUID | None = None
+    check: str | None = None
+    # Set for any other pause: its row in session_pauses.
+    pause_id: uuid.UUID | None = None
     message: str
 
 
@@ -390,6 +412,21 @@ class RepetitionDetail(BaseModel):
     label: RepetitionLabelOut | None = None
 
 
+class PauseDetail(BaseModel):
+    """A time the session was paused for a reason other than a RED repetition."""
+
+    id: uuid.UUID
+    # out_of_view
+    reason: str
+    started_at: datetime
+    # How long the app had not seen the patient when it asked to pause.
+    out_of_view_ms: int | None
+    # Both None while the session is still paused. resumed: the patient came
+    # back into position; session_ended: the session ended first.
+    ended_at: datetime | None
+    outcome: str | None
+
+
 class SessionDetail(SessionBrief):
     """Everything about one finished session."""
 
@@ -398,6 +435,8 @@ class SessionDetail(SessionBrief):
     checks: list[SeverityCheck]
     scored_repetitions: int | None
     repetitions: list[RepetitionDetail]
+    # Its pauses other than RED repetitions, in the order they happened.
+    pauses: list[PauseDetail] = []
     # The exercise can be judged against a patient's own reference.
     reference_supported: bool = False
     # The production classifier when the session started, which judged every

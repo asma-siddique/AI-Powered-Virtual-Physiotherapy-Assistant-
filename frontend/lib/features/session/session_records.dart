@@ -457,6 +457,7 @@ class SessionDetail extends SessionBrief {
     this.referenceSupported = false,
     this.classifierVersion,
     this.feedbackLatency,
+    this.pauses = const [],
   });
 
   factory SessionDetail.fromJson(Map<String, dynamic> json) {
@@ -498,6 +499,11 @@ class SessionDetail extends SessionBrief {
         for (final item in json['repetitions'] as List<dynamic>? ?? const [])
           RepetitionDetail.fromJson(item as Map<String, dynamic>),
       ],
+      // An older server sends none.
+      pauses: [
+        for (final item in json['pauses'] as List<dynamic>? ?? const [])
+          PauseRecord.fromJson(item as Map<String, dynamic>),
+      ],
     );
   }
 
@@ -523,6 +529,63 @@ class SessionDetail extends SessionBrief {
 
   /// How quickly feedback appeared, when the app measured it.
   final FeedbackLatency? feedbackLatency;
+
+  /// Its pauses other than RED repetitions, in the order they happened.
+  final List<PauseRecord> pauses;
+}
+
+/// A time a session paused for a reason other than a RED repetition: the
+/// patient stayed out of the camera's view.
+class PauseRecord {
+  const PauseRecord({
+    required this.id,
+    required this.reason,
+    required this.startedAt,
+    this.outOfViewMs,
+    this.endedAt,
+    this.outcome,
+  });
+
+  factory PauseRecord.fromJson(Map<String, dynamic> json) => PauseRecord(
+    id: json['id'] as String,
+    reason: json['reason'] as String,
+    startedAt: DateTime.parse(json['started_at'] as String),
+    outOfViewMs: json['out_of_view_ms'] as int?,
+    endedAt: DateTime.tryParse(json['ended_at'] as String? ?? ''),
+    outcome: json['outcome'] as String?,
+  );
+
+  final String id;
+
+  /// out_of_view
+  final String reason;
+  final DateTime startedAt;
+
+  /// How long the app had not seen the patient when it asked to pause.
+  final int? outOfViewMs;
+
+  /// Both null while the session is still paused.
+  final DateTime? endedAt;
+
+  /// resumed: the patient came back into position; session_ended: the
+  /// session ended first.
+  final String? outcome;
+
+  /// What happened, in the physiotherapist's words, timed from the start of
+  /// [session].
+  String describe(SessionBrief session) {
+    final into = startedAt.difference(session.startedAt).inSeconds;
+    final paused =
+        'Paused out of view ${formatDuration(into < 0 ? 0 : into)} '
+        'into the session';
+    final ended = endedAt;
+    if (ended == null) return '$paused; still paused.';
+    final length = formatDuration(ended.difference(startedAt).inSeconds);
+    return outcome == 'resumed'
+        ? '$paused; back after $length.'
+        : '$paused; the session ended $length later, before the patient '
+              'came back.';
+  }
 }
 
 /// A session in a physiotherapist's flagged queue (US 5.2).

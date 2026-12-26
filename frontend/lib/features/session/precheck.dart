@@ -25,6 +25,7 @@ class PrecheckRequirements {
     this.minTrunkSize = 0,
     this.maxCentreOffset = 1,
     this.minFrameRate = 0,
+    this.outOfViewPauseMs = 0,
   });
 
   factory PrecheckRequirements.fromJson(Map<String, dynamic> json) =>
@@ -50,6 +51,7 @@ class PrecheckRequirements {
         minTrunkSize: (json['min_trunk_size'] as num?)?.toDouble() ?? 0,
         maxCentreOffset: (json['max_centre_offset'] as num?)?.toDouble() ?? 1,
         minFrameRate: (json['min_frame_rate'] as num?)?.toDouble() ?? 0,
+        outOfViewPauseMs: json['out_of_view_pause_ms'] as int? ?? 0,
       );
 
   final String itemId;
@@ -85,6 +87,10 @@ class PrecheckRequirements {
   /// Below this many frames a second, repetitions are not counted or judged
   /// (SCRUM-345). 0 when the server does not say.
   final double minFrameRate;
+
+  /// Out of the camera's view for this many milliseconds, the session
+  /// pauses. 0 when the server does not say: then it never does.
+  final int outOfViewPauseMs;
 }
 
 /// Which way the patient faces the camera. Some checks only measure what

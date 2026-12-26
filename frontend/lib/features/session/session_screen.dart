@@ -19,6 +19,7 @@ import '../shell/page_widgets.dart';
 import 'improvements.dart';
 import 'live_session.dart';
 import 'narrator.dart';
+import 'out_of_view_watch.dart';
 import 'tracking_rate.dart';
 import 'pain.dart';
 import 'pose/display_smoother.dart';
@@ -107,6 +108,22 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   /// Shown while repetitions are not being counted or were not scored
   /// because tracking was too slow.
   String? _slowNotice;
+
+  /// How long the patient has been out of the camera's view. At the
+  /// server's limit the app asks the server to pause the session.
+  OutOfViewWatch? _outOfView;
+
+  /// Asking the server to pause, or to end an out-of-view pause, is under
+  /// way: never twice at once.
+  bool _pausing = false;
+  bool _resuming = false;
+
+  /// While paused out of view: since when, on the camera's clock, the
+  /// patient has been back in view.
+  double? _backSince;
+
+  /// Back in view this long, an out-of-view pause ends. A glimpse does not.
+  static const backInViewMs = 1000;
 
   /// The camera's clock at the first frame of the session.
   double? _sessionStartMs;
@@ -299,6 +316,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     } else {
       _reading = reading;
     }
+    if (_session != null) _watchOutOfView(frame);
     _speakGuidance(frame);
     if (_resumeIn == 0) _finishResume();
     if (_session == null &&
@@ -395,6 +413,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         );
         _rate = TrackingRate(minRate: requirements.minFrameRate);
         _slowNotice = null;
+        _outOfView = OutOfViewWatch(limitMs: requirements.outOfViewPauseMs);
       });
       _narrator.started(requirements);
       unawaited(_savePainBefore());
@@ -524,6 +543,134 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     _resumeTimer?.cancel();
     _resumeTimer = null;
     _resumeIn = null;
+  }
+
+  /// Whether stepping out of view may pause the session now: not while
+  /// resting between sets (SCRUM-173), paused by hand (SCRUM-204), after the
+  /// last set, or once the session is over.
+  bool get _watchingOutOfView {
+    final engine = _engine;
+    return engine != null &&
+        !engine.prescriptionDone &&
+        _restLeft == null &&
+        !_manualPause &&
+        _stopped == null &&
+        _finished == null &&
+        !_ending;
+  }
+
+  /// Follows whether the patient is in the camera's view, during the
+  /// session. Out of view means the body the exercise needs cannot be seen;
+  /// too dark, too far or off to one side only get spoken guidance.
+  void _watchOutOfView(PoseFrame frame) {
+    final watch = _outOfView;
+    final reading = _reading;
+    if (watch == null || reading == null) return;
+    final pause = _pause;
+    if (pause != null) {
+      // Already paused, so nothing more to count. Paused out of view, the
+      // pause ends once the patient has been back for a moment.
+      watch.reset();
+      if (pause.isOutOfView) _comeBack(frame.timeMs, inView: reading.bodyOk);
+      return;
+    }
+    final outOfViewMs = watch.add(
+      frame.timeMs,
+      inView: reading.bodyOk,
+      watching: _watchingOutOfView,
+    );
+    if (outOfViewMs != null) unawaited(_askToPause(outOfViewMs));
+  }
+
+  /// The patient has been out of view for [outOfViewMs]: asks the server to
+  /// pause the session. The server decides. When it says the pause is not
+  /// due yet, or cannot be reached, nothing changes here, and the watch asks
+  /// again a few seconds later if the patient is still away.
+  Future<void> _askToPause(int outOfViewMs) async {
+    final session = _session;
+    if (session == null || _pausing) return;
+    _pausing = true;
+    try {
+      final paused = await ref
+          .read(patientRepositoryProvider)
+          .pauseOutOfView(sessionId: session.id, outOfViewMs: outOfViewMs);
+      if (!mounted) return;
+      final pause = paused.pause;
+      if (pause == null) return;
+      if (!pause.isOutOfView) {
+        // Paused on a RED repetition the screen had not heard of yet.
+        await _matchServer();
+        return;
+      }
+      // A movement half done is forgotten: after the pause, counting
+      // starts again from the starting position.
+      _engine?.interrupt();
+      setState(() {
+        _cancelRest();
+        _cancelResume();
+        _pause = pause;
+        _pauseError = null;
+        _backSince = null;
+      });
+      _narrator.outOfView(pause.message);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      // pause_not_due, or no connection: the watch asks again later.
+      if (error.code == 'session_not_active') await _matchServer();
+    } finally {
+      _pausing = false;
+    }
+  }
+
+  /// While paused out of view: once the patient has been back in view for
+  /// [backInViewMs], the pause ends. No button to press from across the room.
+  void _comeBack(double timeMs, {required bool inView}) {
+    if (!inView) {
+      _backSince = null;
+      return;
+    }
+    final since = _backSince ??= timeMs;
+    if (timeMs - since >= backInViewMs) unawaited(_resumeAfterOutOfView());
+  }
+
+  /// The patient is back: ends the out-of-view pause on the server, then
+  /// counts down 3, 2, 1 so counting starts again from the starting
+  /// position, as after a safety pause (SCRUM-245).
+  Future<void> _resumeAfterOutOfView() async {
+    final session = _session;
+    final pauseId = _pause?.pauseId;
+    if (session == null || pauseId == null || _resuming) return;
+    _resuming = true;
+    try {
+      await ref
+          .read(patientRepositoryProvider)
+          .resumePause(sessionId: session.id, pauseId: pauseId);
+      if (!mounted) return;
+      _engine?.interrupt();
+      setState(() {
+        _pause = null;
+        _pauseError = null;
+        _backSince = null;
+        _startResumeCountdown();
+      });
+      _narrator.backInView();
+      // Repetitions counted before the pause and not stored yet go now.
+      _send();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      if (error.code == ApiException.network.code) {
+        // Tried again once the patient has been in view another moment.
+        setState(() {
+          _backSince = null;
+          _pauseError = error.message;
+        });
+      } else {
+        // The server knows better, for example the session ended elsewhere.
+        await _matchServer();
+      }
+    } finally {
+      _resuming = false;
+    }
   }
 
   /// The patient pauses the session themselves (SCRUM-204).
@@ -667,8 +814,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
   Future<void> _acknowledge() async {
     final session = _session;
-    final pause = _pause;
-    if (session == null || pause == null || _acknowledging) return;
+    // Only a RED pause is acknowledged: an out-of-view pause ends when the
+    // patient is back in position.
+    final repetitionId = _pause?.repetitionId;
+    if (session == null || repetitionId == null || _acknowledging) return;
     setState(() {
       _acknowledging = true;
       _pauseError = null;
@@ -676,10 +825,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     try {
       await ref
           .read(patientRepositoryProvider)
-          .acknowledgePause(
-            sessionId: session.id,
-            repetitionId: pause.repetitionId,
-          );
+          .acknowledgePause(sessionId: session.id, repetitionId: repetitionId);
       if (!mounted) return;
       // The next repetition is counted from the resting position, not from
       // wherever the patient happens to be standing when they press the
@@ -943,6 +1089,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     if (finished) {
       return const Pill.success('Session complete', icon: Icons.check_rounded);
     }
+    if (live && (_pause?.isOutOfView ?? false)) {
+      return Pill(
+        'Paused: out of view',
+        foreground: Colors.white,
+        background: Colors.white.withValues(alpha: 0.18),
+        icon: Icons.visibility_off_outlined,
+      );
+    }
     if (live && _pause != null) {
       return const Pill(
         'Session paused',
@@ -1041,7 +1195,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         _camera(requirements),
         if (_session == null)
           _setup(requirements)
-        else if (pause != null)
+        // Out of view, the live panel stays, with the pause on top of it.
+        else if (pause != null && !pause.isOutOfView)
           _paused(requirements, pause)
         else
           _live(requirements),
@@ -1054,9 +1209,12 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   Widget _camera(PrecheckRequirements requirements) {
     final live = _session != null;
     final paused = _pause != null;
+    // Red, and the picture veiled, only for a RED safety pause: a patient
+    // paused out of view needs a clear picture to step back into place.
+    final safetyPause = paused && !_pause!.isOutOfView;
     final inView = _reading?.ok ?? !live;
     final holding = !live && (_reading?.ok ?? false);
-    final frameColor = paused
+    final frameColor = safetyPause
         ? AppColors.severityRed
         : live && !inView
         ? const Color(0xFFFFA726)
@@ -1185,7 +1343,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                                     required: requirements.requiredLandmarks
                                         .toSet(),
                                     minVisibility: requirements.minVisibility,
-                                    color: paused
+                                    color: safetyPause
                                         ? const Color(0xFFFF6E6E)
                                         : live && !inView
                                         ? const Color(0xFFFFB74D)
@@ -1298,7 +1456,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                                 : stored.feedback.first.message,
                           ),
                         ),
-                      if (paused)
+                      if (safetyPause)
                         _PauseVeil(
                           exercise: _holoExercise(requirements),
                           fault: HoloFault.fromCheck(_pause!.check),
@@ -1465,6 +1623,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     return _Panel(
       handle: stacked,
       children: [
+        if (_pause?.isOutOfView ?? false) ...[
+          _OutOfViewCard(
+            key: const Key('out-of-view-pause'),
+            message: _pause!.message,
+            problem: _pauseError,
+          ),
+          const SizedBox(height: 16),
+        ],
         if (_manualPause) ...[
           _ManualPauseCard(
             key: const Key('manual-pause'),
@@ -1685,7 +1851,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           ),
         ],
         const SizedBox(height: 20),
-        if (!done && !_manualPause && _resumeIn == null) ...[
+        if (!done && !_manualPause && _resumeIn == null && _pause == null) ...[
           SecondaryButton(
             key: const Key('pause-session'),
             label: 'Pause',
@@ -1750,7 +1916,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final exercise = _holoExercise(requirements);
     final fault = HoloFault.fromCheck(pause.check);
     final title = fault == HoloFault.none
-        ? pause.check.replaceAll('_', ' ')
+        ? (pause.check ?? '').replaceAll('_', ' ')
         : fault.title;
     return _Panel(
       key: const Key('safety-pause'),
@@ -3095,6 +3261,65 @@ class _ResumeCard extends StatelessWidget {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shown while the session is paused because the patient stepped out of the
+/// camera's view: the server's message. It ends by itself once the camera
+/// sees them again, so there is no button to reach from across the room.
+class _OutOfViewCard extends StatelessWidget {
+  const _OutOfViewCard({super.key, required this.message, this.problem});
+
+  final String message;
+
+  /// Why the pause could not be ended yet, such as no connection.
+  final String? problem;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.all(AppTheme.paddingM),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
+        border: Border.all(color: AppColors.navy.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.visibility_off_outlined,
+                color: AppColors.navy,
+                size: 28,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text('Session paused', style: AppTheme.headingMedium),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            message,
+            key: const Key('out-of-view-message'),
+            style: text.bodySmall?.copyWith(color: AppColors.textMuted),
+          ),
+          if (problem != null) ...[
+            const SizedBox(height: 12),
+            InlineBanner(
+              key: const Key('out-of-view-problem'),
+              message: problem!,
+            ),
+          ],
         ],
       ),
     );

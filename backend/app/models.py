@@ -504,6 +504,44 @@ class SessionRepetition(Base):
     review: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
 
 
+class SessionPause(Base):
+    """A time a session was paused for a reason other than a RED repetition,
+    kept so the physiotherapist can see it in the session's review (migration
+    0027). For now the only reason is that the patient stayed out of the
+    camera's view. A RED pause stays with its repetition (acknowledged_at)."""
+
+    __tablename__ = "session_pauses"
+    __table_args__ = (
+        CheckConstraint("reason IN ('out_of_view')", name="ck_session_pauses_reason"),
+        CheckConstraint("outcome IN ('resumed', 'session_ended')", name="ck_session_pauses_outcome"),
+        # A pause has an outcome exactly when it has ended.
+        CheckConstraint("(ended_at IS NULL) = (outcome IS NULL)", name="ck_session_pauses_ended"),
+        CheckConstraint("ended_at IS NULL OR ended_at >= started_at", name="ck_session_pauses_order"),
+        # At most one open pause per session: it is never waiting on two.
+        Index(
+            "uq_session_pauses_open",
+            "session_id",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+        Index("ix_session_pauses_session", "session_id", "started_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exercise_sessions.id"))
+    # Why it paused: out_of_view.
+    reason: Mapped[str] = mapped_column(String(16))
+    # On the server's clock.
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # How long the app had not seen the patient when it asked for the pause,
+    # in milliseconds. Empty for a reason that is not about the camera.
+    out_of_view_ms: Mapped[int | None] = mapped_column(Integer)
+    # Empty while the session is still waiting on it.
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # resumed | session_ended; empty while it is open.
+    outcome: Mapped[str | None] = mapped_column(String(16))
+
+
 class ExerciseReference(Base):
     """A patient's own correct way of doing one exercise: two repetitions a
     physiotherapist saw done correctly, averaged (app.personal). Later
