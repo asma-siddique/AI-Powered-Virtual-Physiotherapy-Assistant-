@@ -10,6 +10,8 @@ import 'features/admin/exercise_form_page.dart';
 import 'features/admin/exercise_library_page.dart';
 import 'features/admin/scoring_models_page.dart';
 import 'features/admin/users_page.dart';
+import 'features/appointments/patient_appointments_page.dart';
+import 'features/appointments/physio_appointments_page.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/auth_models.dart';
 import 'features/auth/ui/choose_role_screen.dart';
@@ -174,6 +176,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
         page('/patient/history', const SessionHistoryPage()),
         page('/patient/progress', const ProgressPage()),
+        page('/patient/appointments', const PatientAppointmentsPage()),
         page('/patient/chat', const PatientChatPage()),
         page('/patient/feedback', const PatientFeedbackPage()),
         page('/patient/help', const PatientHelpPage()),
@@ -204,6 +207,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
         ),
         page('/physio/flagged', const FlaggedSessionsPage()),
+        page('/physio/appointments', const PhysioAppointmentsPage()),
+        page(
+          '/physio/appointments/clinic',
+          const PhysioAppointmentsPage(showSettings: true),
+        ),
         GoRoute(
           path: '/physio/chat',
           // ?patient=<id> opens the conversation with that patient.

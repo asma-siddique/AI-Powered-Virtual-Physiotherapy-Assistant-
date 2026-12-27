@@ -19,6 +19,7 @@ import 'package:physioai/features/admin/applications_repository.dart';
 import 'package:physioai/features/admin/exercise_library_repository.dart';
 import 'package:physioai/features/admin/scoring_models_repository.dart';
 import 'package:physioai/features/admin/user_management_repository.dart';
+import 'package:physioai/features/appointments/appointments_repository.dart';
 import 'package:physioai/features/auth/auth_controller.dart';
 import 'package:physioai/features/auth/auth_models.dart';
 import 'package:physioai/features/auth/auth_repository.dart';
@@ -39,6 +40,7 @@ import 'package:physioai/features/chat/chat_repository.dart';
 import 'package:physioai/features/feedback/feedback_repository.dart';
 import 'package:physioai/features/insights/insights_repository.dart';
 
+import 'appointment_fakes.dart';
 import 'staff_fakes.dart';
 
 SessionUser user(
@@ -1482,6 +1484,7 @@ Future<FakeAuthRepository> pumpApp(
   FakeFeedbackRepository? feedback,
   FakeInsightsRepository? insights,
   FakeApplicationsRepository? applications,
+  FakeAppointmentsRepository? appointments,
   // A desktop window unless a test says otherwise.
   Size size = const Size(1400, 1100),
 }) async {
@@ -1530,6 +1533,9 @@ Future<FakeAuthRepository> pumpApp(
         ),
         applicationsRepositoryProvider.overrideWithValue(
           applications ?? FakeApplicationsRepository(),
+        ),
+        appointmentsRepositoryProvider.overrideWithValue(
+          appointments ?? FakeAppointmentsRepository(),
         ),
         if (saver != null) fileSaverProvider.overrideWithValue(saver),
         voiceCoachProvider.overrideWithValue(

@@ -15,6 +15,7 @@ import 'package:physioai/features/account/account_repository.dart';
 import 'package:physioai/features/admin/exercise_library_repository.dart';
 import 'package:physioai/features/admin/scoring_models_repository.dart';
 import 'package:physioai/features/admin/user_management_repository.dart';
+import 'package:physioai/features/appointments/appointments_repository.dart';
 import 'package:physioai/features/auth/auth_models.dart';
 import 'package:physioai/features/auth/auth_repository.dart';
 import 'package:physioai/features/consent/consent_repository.dart';
@@ -963,6 +964,7 @@ void main() {
         fullName: 'Omar Farooq',
         identifier: omarEmail,
         role: UserRole.physiotherapist,
+        licenceNumber: 'LIVE-$stamp',
       );
       expect(issued.user.mustChangePassword, isTrue);
       expect(issued.user.patientCount, 0);
@@ -1194,5 +1196,106 @@ void main() {
     },
     skip: _live ? false : 'Needs a running API: see tool/live_api_test.sh',
     timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
+    'a patient finds a clinic, asks for a visit, and both sides follow it',
+    () async {
+      Matcher refusedWith(String code) =>
+          throwsA(isA<ApiException>().having((e) => e.code, 'code', code));
+
+      final physioApi = _client();
+      final physio = await AuthRepository(physioApi).signIn(
+        identifier: _physioEmail,
+        password: _physioPassword,
+        role: UserRole.physiotherapist,
+      );
+      final invite = await PhysioRepository(physioApi).createInviteCode();
+      final patientApi = _client();
+      await AuthRepository(patientApi).register(
+        fullName: 'Live Visit Patient',
+        identifier:
+            'visit-${DateTime.now().millisecondsSinceEpoch}@physioai.test',
+        password: 'Recover-2026',
+        inviteCode: invite.code,
+      );
+      final clinicSide = AppointmentsRepository(physioApi);
+      final patientSide = AppointmentsRepository(patientApi);
+
+      // Put back at the end, so an API that was already running keeps the
+      // clinic it had.
+      final before = await clinicSide.clinic();
+      Clinic clinic({required bool offers}) => Clinic(
+        offersInPerson: offers,
+        clinicName: 'Live Clinic',
+        address: '1 Test Road',
+        city: 'Lahore',
+        locality: 'Gulberg III',
+        visitMinutes: 45,
+        hours: [
+          for (var day = 0; day < 7; day++)
+            HoursWindow(weekday: day, start: '10:00', end: '18:00'),
+        ],
+        cities: before.cities,
+        visitLengths: before.visitLengths,
+      );
+
+      try {
+        await clinicSide.saveClinic(clinic(offers: false));
+        expect((await patientSide.locality()).city, isNull);
+        final place = await patientSide.saveLocality('Lahore', 'gulberg');
+        expect(place.cities, contains('Karachi'));
+        final off = await patientSide.search();
+        expect(off.assigned?.id, physio.account.id);
+        expect(off.assignedClinic, isNull);
+        await expectLater(
+          patientSide.slots(physio.account.id),
+          refusedWith('clinic_unavailable'),
+        );
+
+        final open = await clinicSide.saveClinic(clinic(offers: true));
+        expect((open.visitMinutes, open.hours.length), (45, 7));
+        final found = (await patientSide.search()).assignedClinic!;
+        expect(found.inLocality, isTrue);
+        final days = await patientSide.slots(physio.account.id);
+        final slot = days.first.slots.first;
+        expect(clinicWhen(found.nextFree!), endsWith(slot.time));
+
+        // Asked for, held, accepted, and called off.
+        final asked = await patientSide.request(
+          physio.account.id,
+          slot,
+          'My knee is swollen',
+        );
+        expect(asked.status, AppointmentStatus.pending);
+        expect(asked.isOpen, isTrue);
+        await expectLater(
+          patientSide.request(physio.account.id, slot, null),
+          refusedWith('time_taken'),
+        );
+        final seen = (await clinicSide.physioList()).firstWhere(
+          (a) => a.id == asked.id,
+        );
+        expect((seen.reason, seen.assigned), ('My knee is swollen', true));
+        final accepted = await clinicSide.accept(asked.id, 'Bring your X-ray');
+        expect(accepted.status, AppointmentStatus.accepted);
+        await expectLater(
+          clinicSide.reject(asked.id, null),
+          refusedWith('appointment_answered'),
+        );
+        final notices = await NotificationsRepository(patientApi).feed();
+        expect(
+          notices.items.map((n) => (n.kind, n.link)),
+          contains(('appointment_answered', '/patient/appointments')),
+        );
+        final cancelled = await patientSide.patientCancel(asked.id, null);
+        expect(cancelled.cancelledBy, 'patient');
+        expect((await patientSide.patientList()).single.isOpen, isFalse);
+      } finally {
+        await clinicSide.saveClinic(before);
+      }
+    },
+    skip: _live ? false : 'Needs a running API: see tool/live_api_test.sh',
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 }

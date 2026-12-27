@@ -206,6 +206,12 @@ Chat between a patient and their physiotherapist:
 - **Notifications.** The other person gets one notification ("New message from ...") per burst of messages, not one per message, and it never contains what was written. Nothing about chat goes into the audit log. A patient with no physiotherapist sees why they cannot write.
 - Limits: a message is 1 to 2000 characters; a conversation shows its latest 200 messages; there are no attachments; it is not for emergencies, and the page says so.
 
+In-person appointments ([docs/in-person-appointments.md](docs/in-person-appointments.md)):
+
+- **Available for Physical Appointments** is a switch under a physiotherapist's Appointments > Clinic settings, off to begin with, with the clinic's name, address, city, area and weekly hours.
+- **Appointments** for patients: choose a city and area, see their own physiotherapist first (when they meet patients in person) and the others nearby, and ask for a free time. The physiotherapist accepts or declines; either side can cancel until it starts. A time someone has asked for is offered to nobody else.
+- **A visit does not open a patient's records.** A physiotherapist the patient is not assigned to sees the appointment, the patient's name and the reason they gave, and nothing else. Admins cannot see appointments (row-level security, migration 0028).
+
 Patient feedback (patients, physiotherapists and admins):
 
 - **Feedback** for patients: choose what it is about (the app, my exercises, a session, something else), an optional 1 to 5 star rating and a message, and read every answer under "What you have sent". Feedback about a session must name one of the patient's own sessions.
@@ -283,6 +289,8 @@ The app talks to `http://localhost:8000/api/v1` by default. To point it elsewher
 `python -m app.seed --test-patients` also creates five test patients of the demo physiotherapist (`ali`, `sara`, `bilal`, `hina` and `usman`, each `@physioai.test`), who sign in with `SEED_TEST_PATIENT_PASSWORD`. Each has a plan with every exercise that is switched on, 2 sets of 5, starting from a different exercise, so all the exercises can be tried without editing anybody's plan. Running it again changes nothing.
 
 `python -m app.seed --team` creates an admin account for each person in `SEED_TEAM_ADMINS` (written as `Full Name <email>`, separated by commas), all with `SEED_TEAM_PASSWORD`. Add `--reset-passwords` to set the passwords of team and test accounts that already exist to the values now in `.env`; no other account's password is touched. These are simple passwords for local development only.
+
+`python -m app.seed --clinics` gives the demo physiotherapist a made-up clinic in Lahore and adds two more physiotherapists with one (`dr.imran` and `dr.nadia`, each `@physioai.test`, with `SEED_PHYSIO_PASSWORD`), for trying in-person appointments.
 
 To try registration: sign in as the physiotherapist, press **Generate Invite Code**, sign out, then use that code on **Create your account**.
 

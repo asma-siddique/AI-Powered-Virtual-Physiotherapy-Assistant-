@@ -97,6 +97,24 @@ const notificationKinds = <NotificationKind>[
     roles: {UserRole.admin},
   ),
   NotificationKind(
+    'appointment_requested',
+    'Appointment requests',
+    'A patient asked to see you in person.',
+    roles: {UserRole.physiotherapist},
+  ),
+  NotificationKind(
+    'appointment_answered',
+    'Answers to your appointment requests',
+    'A physiotherapist accepted or declined a visit you asked for.',
+    roles: {UserRole.patient},
+  ),
+  NotificationKind(
+    'appointment_cancelled',
+    'Cancelled appointments',
+    'An in-person appointment was cancelled.',
+    roles: {UserRole.patient, UserRole.physiotherapist},
+  ),
+  NotificationKind(
     'chat_message',
     'Messages',
     'A new chat message.',

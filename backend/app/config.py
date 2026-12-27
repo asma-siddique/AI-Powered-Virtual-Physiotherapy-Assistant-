@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # flagged queue (US 5.2). A session with a RED repetition always is.
     flag_score_below: int = Field(default=60, ge=0, le=100)
 
+    # How far the clinics' clocks are ahead of UTC: Pakistan, which has no
+    # summer time. Clinic hours and appointments are read on this clock.
+    clinic_utc_offset_minutes: int = Field(default=300, ge=-720, le=840)
+
     cors_origin_regex: str = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 
     argon2_time_cost: int = 3

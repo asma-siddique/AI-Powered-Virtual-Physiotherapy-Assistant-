@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
+import '../appointments/appointments_repository.dart';
 import '../auth/auth_controller.dart';
 import '../shell/page_widgets.dart';
 import 'physio_repository.dart';
@@ -28,6 +29,12 @@ class PhysioDashboardPage extends ConsumerWidget {
     // Refreshed by the bell when a flagged-session notice arrives
     // (SCRUM-427).
     final toReview = ref.watch(flaggedSessionsProvider('unreviewed'));
+    final visits = [
+      for (final item
+          in ref.watch(physioAppointmentsProvider).valueOrNull ??
+              const <Appointment>[])
+        if (item.isOpen && item.status == AppointmentStatus.pending) item,
+    ].length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -36,6 +43,30 @@ class PhysioDashboardPage extends ConsumerWidget {
           title: '${greetingFor(DateTime.now())}, ${user.account.fullName}',
           subtitle: 'Invite patients and see who is on your roster.',
         ),
+        if (visits > 0) ...[
+          AppCard(
+            key: const Key('visits-to-answer'),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            accent: AppColors.severityAmber,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    visits == 1
+                        ? '1 patient is waiting for an answer about a visit.'
+                        : '$visits patients are waiting for an answer about '
+                              'a visit.',
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => context.go('/physio/appointments'),
+                  child: const Text('Answer'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         ResponsiveRow(
           breakpoint: 560,
           children: [

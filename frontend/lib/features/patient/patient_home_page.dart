@@ -291,6 +291,13 @@ class PatientHomePage extends ConsumerWidget {
                             ),
                           ],
                         ),
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        key: const Key('home-appointments'),
+                        onPressed: () => context.go('/patient/appointments'),
+                        icon: const Icon(Icons.event_outlined, size: 18),
+                        label: const Text('See a physiotherapist in person'),
+                      ),
                     ],
                   ),
                 ),

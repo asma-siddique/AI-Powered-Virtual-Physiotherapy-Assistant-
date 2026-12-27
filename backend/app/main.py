@@ -21,6 +21,7 @@ from app.routers import (
     admin_models,
     admin_users,
     admin_validation,
+    appointments,
     auth,
     chat,
     feedback,
@@ -98,6 +99,8 @@ def create_app() -> FastAPI:
     api.include_router(insights.admin_router)
     api.include_router(chat.patient_router)
     api.include_router(chat.physio_router)
+    api.include_router(appointments.patient_router)
+    api.include_router(appointments.physio_router)
     api.include_router(feedback.patient_router)
     api.include_router(feedback.physio_router)
     api.include_router(feedback.admin_router)
