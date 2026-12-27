@@ -20,6 +20,7 @@ next update the board.
 | Session History | `/patient/history` | 5.1 | Built | `features/progress/progress_pages.dart` |
 | Progress | `/patient/progress` | 5.1 | Built | `features/progress/progress_pages.dart` (`ProgressView`) |
 | **Chat** | `/patient/chat` | none (team addition) | **Built in this branch** | `features/chat/chat_pages.dart` |
+| **Appointments** (find a physiotherapist nearby, ask for a visit) | `/patient/appointments` | Supervisor feedback, point 2 | **Built** | `features/appointments/patient_appointments_page.dart` |
 | **Feedback** | `/patient/feedback` | none (team addition) | **Built in this branch** | `features/feedback/feedback_pages.dart` |
 | Help | `/patient/help` | 1.4 | Built | `features/consent/help_page.dart` |
 | Account & Security | `/patient/security` | 1.2 | Built | `features/account/security_page.dart` |
@@ -36,6 +37,7 @@ next update the board.
 | Plan Builder | `/physio/plan-builder?patient=` | 2.1 to 2.3 | Built | `features/physio/plan_builder_page.dart` |
 | Flagged Sessions, session review, notes | `/physio/flagged` | 5.2, 5.3 | Built | `features/physio/flagged_sessions_page.dart` |
 | **Chat** | `/physio/chat?patient=` | none (team addition) | **Built in this branch** | `features/chat/chat_pages.dart` |
+| **Appointments** (requests, visits, clinic settings) | `/physio/appointments`, `/physio/appointments/clinic` | Supervisor feedback, point 2 | **Built** | `features/appointments/physio_appointments_page.dart` |
 | **Patient Feedback** | `/physio/feedback` | none (team addition) | **Built in this branch** | `features/feedback/feedback_pages.dart` |
 | Account & Security | `/physio/security` | 1.2 | Built | `features/account/security_page.dart` |
 
@@ -120,6 +122,10 @@ A session's `pause` now also says its `reason` (`red` or `out_of_view`) and,
 out of view, its `pause_id`. Tests: `backend/tests/test_session_pauses.py`,
 `frontend/test/out_of_view_watch_test.dart` and
 `frontend/test/out_of_view_pause_test.dart`.
+
+## In-person appointments
+
+Rules, privacy, tables and API: [in-person-appointments.md](in-person-appointments.md).
 
 ## Still left
 

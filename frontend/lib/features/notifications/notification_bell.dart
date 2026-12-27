@@ -8,6 +8,7 @@ import '../../core/alerts/desktop_alerts.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
+import '../appointments/appointments_repository.dart';
 import '../auth/auth_controller.dart';
 import '../patient/patient_repository.dart';
 import '../physio/physio_repository.dart';
@@ -142,6 +143,12 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
       // of date (SCRUM-427).
       if (arrived.any((n) => n.kind == flaggedNoticeKind)) {
         ref.invalidate(flaggedSessionsProvider);
+      }
+      // A visit was asked for, answered or cancelled.
+      if (arrived.any((n) => n.kind.startsWith('appointment_'))) {
+        ref
+          ..invalidate(patientAppointmentsProvider)
+          ..invalidate(physioAppointmentsProvider);
       }
       final unreadArrived = [
         for (final n in arrived)

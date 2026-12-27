@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, auth_service, clock, errors, notifications, profile_service
+from app import appointment_service, audit, auth_service, clock, errors, notifications, profile_service
 from app.admin_schemas import AdminUserOut, UserCreate, UserUpdate
 from app.identifiers import normalize_identifier
 from app.models import Account, AuthSession, PatientAssignment, Role
@@ -276,6 +276,8 @@ def set_active(db: Session, actor: Account, user: Account, active: bool, ip: str
             )
     user.is_active = active
     signed_out = 0 if active else auth_service.revoke_sessions(db, user.id)
+    if not active:
+        appointment_service.close_account(db, user)
     audit.record(
         db,
         "account.activated" if active else "account.deactivated",
@@ -313,6 +315,7 @@ def change_role(db: Session, actor: Account, user: Account, role: Role, ip: str 
         count = active_patient_count(db, user.id)
         if count:
             raise _has_patients(count, "change this role")
+        appointment_service.close_account(db, user)
     user.role = role
     # Signing the person out is what makes the new role take effect at once:
     # their next request fails and the app returns them to sign-in.

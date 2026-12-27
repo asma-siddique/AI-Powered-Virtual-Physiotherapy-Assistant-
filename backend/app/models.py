@@ -757,3 +757,134 @@ class Feedback(Base):
     response: Mapped[str | None] = mapped_column(Text)
     responded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"))
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ClinicProfile(Base):
+    """Whether a physiotherapist meets patients in person, and where
+    (migration 0028). Off until they switch it on; switching it off keeps the
+    details for next time."""
+
+    __tablename__ = "clinic_profiles"
+    __table_args__ = (
+        # Nobody can be offered a visit to an unknown place.
+        CheckConstraint(
+            "NOT offers_in_person OR (clinic_name IS NOT NULL AND address IS NOT NULL "
+            "AND city IS NOT NULL AND locality IS NOT NULL)",
+            name="ck_clinic_profiles_location",
+        ),
+        CheckConstraint("visit_minutes BETWEEN 15 AND 120", name="ck_clinic_profiles_visit_minutes"),
+        Index("ix_clinic_profiles_city", "city", postgresql_where=text("offers_in_person")),
+    )
+
+    physiotherapist_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    offers_in_person: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    specialization: Mapped[str | None] = mapped_column(String(120))
+    clinic_name: Mapped[str | None] = mapped_column(String(120))
+    address: Mapped[str | None] = mapped_column(String(300))
+    # One of app.appointment_schemas.CITIES, so a search never misses a spelling.
+    city: Mapped[str | None] = mapped_column(String(60))
+    locality: Mapped[str | None] = mapped_column(String(80))
+    # The clinic's number, shown to patients.
+    phone: Mapped[str | None] = mapped_column(String(20))
+    visit_minutes: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ClinicHours(Base):
+    """A stretch of a weekday when a physiotherapist sees patients at their
+    clinic, in minutes since midnight on the clinic's own clock."""
+
+    __tablename__ = "clinic_hours"
+    __table_args__ = (
+        CheckConstraint("weekday BETWEEN 0 AND 6", name="ck_clinic_hours_weekday"),
+        CheckConstraint(
+            "start_minutes >= 0 AND end_minutes <= 1440 AND start_minutes < end_minutes",
+            name="ck_clinic_hours_order",
+        ),
+        Index("ix_clinic_hours_physiotherapist", "physiotherapist_id", "weekday", "start_minutes"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    physiotherapist_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clinic_profiles.physiotherapist_id"))
+    # Monday 0 to Sunday 6.
+    weekday: Mapped[int] = mapped_column(SmallInteger)
+    start_minutes: Mapped[int] = mapped_column(Integer)
+    end_minutes: Mapped[int] = mapped_column(Integer)
+
+
+class PatientLocality(Base):
+    """The city and area a patient looks for a physiotherapist in. They say it
+    themselves; it is never read from their device."""
+
+    __tablename__ = "patient_localities"
+
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    city: Mapped[str] = mapped_column(String(60))
+    locality: Mapped[str | None] = mapped_column(String(80))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Appointment(Base):
+    """One visit in person. A patient asks for a time; the physiotherapist
+    accepts or rejects it; either can cancel. While it is pending or accepted
+    nobody else can be given that time.
+
+    It shows the physiotherapist this visit and nothing more: seeing a
+    patient in person does not open their sessions, which stay with the
+    physiotherapist they are assigned to."""
+
+    __tablename__ = "appointments"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'accepted', 'rejected', 'cancelled')", name="ck_appointments_status"
+        ),
+        CheckConstraint("ends_at > starts_at", name="ck_appointments_order"),
+        CheckConstraint(
+            "cancelled_by IN ('patient', 'physiotherapist', 'system')", name="ck_appointments_cancelled_by"
+        ),
+        CheckConstraint(
+            "(status = 'cancelled') = (cancelled_at IS NOT NULL AND cancelled_by IS NOT NULL)",
+            name="ck_appointments_cancelled",
+        ),
+        CheckConstraint(
+            "status NOT IN ('accepted', 'rejected') OR answered_at IS NOT NULL",
+            name="ck_appointments_answered",
+        ),
+        Index(
+            "uq_appointments_physiotherapist_time",
+            "physiotherapist_id",
+            "starts_at",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'accepted')"),
+        ),
+        Index(
+            "uq_appointments_patient_time",
+            "patient_id",
+            "starts_at",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'accepted')"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    physiotherapist_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # pending | accepted | rejected | cancelled
+    status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending")
+    # Why the patient wants the visit, in their own words.
+    reason: Mapped[str | None] = mapped_column(String(500))
+    # The clinic as it was when the patient asked.
+    clinic_name: Mapped[str] = mapped_column(String(120))
+    address: Mapped[str] = mapped_column(String(300))
+    city: Mapped[str] = mapped_column(String(60))
+    locality: Mapped[str] = mapped_column(String(80))
+    phone: Mapped[str | None] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    answer_note: Mapped[str | None] = mapped_column(String(500))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # patient | physiotherapist | system (one of the two accounts was closed)
+    cancelled_by: Mapped[str | None] = mapped_column(String(16))
+    cancel_note: Mapped[str | None] = mapped_column(String(500))

@@ -36,6 +36,9 @@ from tests.conftest import bearer, sign_in
 # Tables that hold a patient's data, or a physiotherapist's registration:
 # each must be protected by a policy.
 PROTECTED = {
+    "appointments",
+    "clinic_hours",
+    "clinic_profiles",
     "consents",
     "exercise_plans",
     "exercise_references",
@@ -44,6 +47,7 @@ PROTECTED = {
     "messages",
     "notifications",
     "patient_assignments",
+    "patient_localities",
     "physiotherapist_profiles",
     "plan_exercises",
     "prescription_edits",

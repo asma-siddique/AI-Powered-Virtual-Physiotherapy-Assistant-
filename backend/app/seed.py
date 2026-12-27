@@ -14,6 +14,10 @@ patient's password when that is not set).
 `python -m app.seed --team` also creates an admin account for each person in
 SEED_TEAM_ADMINS, with the password SEED_TEAM_PASSWORD.
 
+`python -m app.seed --clinics` gives the demo physiotherapist a made-up clinic
+and creates two more physiotherapists with one (password SEED_PHYSIO_PASSWORD),
+for trying in-person appointments out. A clinic somebody saved is left alone.
+
 Add `--reset-passwords` to set the passwords of team and test accounts that
 already exist to the values in .env, for instance after changing them there.
 No other account's password is ever touched."""
@@ -25,11 +29,12 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, auth_service, clock, plan_service, profile_service, rls
+from app import appointment_service, audit, auth_service, clock, plan_service, profile_service, rls
+from app.appointment_schemas import ClinicIn, HoursWindow
 from app.config import get_settings
 from app.db import get_engine
 from app.exercise_schemas import PlanCreate, PlanItemIn
-from app.models import Account, ExerciseTemplate, PatientAssignment, Role
+from app.models import Account, ClinicProfile, ExerciseTemplate, PatientAssignment, Role
 from app.security import hash_password
 
 
@@ -196,6 +201,41 @@ def ensure_test_patients(db: Session, physio: Account, password: str | None, *, 
         print(f"  created plan for {email} ({len(items)} exercises, starting with {templates[start].name})")
 
 
+# Made-up clinics, one per physiotherapist: name and email (None is the demo
+# physiotherapist), specialization, area of Lahore. No phone numbers: any
+# number written here could be a real person's.
+DEMO_CLINICS = [
+    (None, None, "Sports injuries", "Gulberg"),
+    ("Dr. Imran Qureshi", "dr.imran@physioai.test", "Orthopaedic rehabilitation", "Johar Town"),
+    ("Dr. Nadia Aslam", "dr.nadia@physioai.test", "Neck and back pain", "Gulberg III"),
+]
+
+
+def ensure_demo_clinics(db: Session, demo: Account | None, password: str | None) -> None:
+    for name, email, specialization, area in DEMO_CLINICS:
+        physio = demo if email is None else _ensure(db, name, email, password, Role.physiotherapist)
+        if physio is None:
+            continue
+        if db.get(ClinicProfile, physio.id) is not None:
+            print(f"  exists  clinic of {physio.email}")
+            continue
+        appointment_service.save_clinic(
+            db,
+            physio,
+            ClinicIn(
+                offers_in_person=True,
+                specialization=specialization,
+                clinic_name=f"Demo Clinic {area}",
+                address="Demo address, not a real clinic",
+                city="Lahore",
+                locality=area,
+                hours=[HoursWindow(weekday=day, start="16:00", end="19:00") for day in range(6)],
+            ),
+            None,
+        )
+        print(f"  created clinic of {physio.email} in {area}, Lahore")
+
+
 def main(argv: list[str] | None = None) -> None:
     arguments = sys.argv[1:] if argv is None else argv
     settings = get_settings()
@@ -227,6 +267,8 @@ def main(argv: list[str] | None = None) -> None:
         reset = "--reset-passwords" in arguments
         if "--team" in arguments:
             ensure_team_admins(db, settings.seed_team_admins, settings.seed_team_password, reset=reset)
+        if "--clinics" in arguments:
+            ensure_demo_clinics(db, physio, settings.seed_physio_password)
         if "--test-patients" in arguments:
             if physio is None:
                 print("  skipped test patients: there is no demo physiotherapist")
