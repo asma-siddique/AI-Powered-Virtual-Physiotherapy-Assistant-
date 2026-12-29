@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     argon2_time_cost: int = 3
     argon2_memory_kib: int = 65536
 
+    # The first admin of a hosted database, created once by
+    # `python -m app.first_admin`; everyone else is added from inside the app.
+    first_admin_name: str = "Administrator"
+    first_admin_email: str | None = None
+    first_admin_password: str | None = None
+
     # Local demo accounts created by `python -m app.seed` (never in production).
     seed_admin_name: str = "Alex Morgan"
     seed_admin_email: str | None = None
