@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_exception.dart';
 import '../../core/theme/app_colors.dart';
@@ -57,6 +58,35 @@ class SecurityPage extends ConsumerWidget {
                         style: text.bodySmall?.copyWith(
                           color: AppColors.textMuted,
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Notifications', style: text.titleLarge),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Choose what you are told about, in the app and as '
+                        'device alerts.',
+                        style: text.bodySmall?.copyWith(
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const Key('open-notification-settings'),
+                        onPressed: () => context.go(
+                          '${account.role.homePath}/notification-settings',
+                        ),
+                        icon: const Icon(
+                          Icons.notifications_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('Notification settings'),
                       ),
                     ],
                   ),

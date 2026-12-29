@@ -58,6 +58,14 @@ class AuthController extends Notifier<AuthState> {
     }
   }
 
+  /// Asks the server again who is signed in: how a physiotherapist waiting
+  /// for approval finds out it has come. Throws [ApiException] when offline.
+  Future<void> reload() async {
+    if (state is! SignedIn) return;
+    final user = await _repository.restore();
+    state = user == null ? const SignedOut() : SignedIn(user);
+  }
+
   void _onSessionEnded(ApiException reason) {
     if (state is! SignedIn) return;
     state = SignedOut(notice: reason.message);
@@ -90,6 +98,22 @@ class AuthController extends Notifier<AuthState> {
         identifier: identifier,
         password: password,
         inviteCode: inviteCode,
+      ),
+    );
+  }
+
+  Future<void> apply({
+    required String fullName,
+    required String identifier,
+    required String password,
+    required String licenceNumber,
+  }) async {
+    state = SignedIn(
+      await _repository.apply(
+        fullName: fullName,
+        identifier: identifier,
+        password: password,
+        licenceNumber: licenceNumber,
       ),
     );
   }

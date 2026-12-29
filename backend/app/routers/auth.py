@@ -4,7 +4,7 @@ from fastapi import APIRouter, Request, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app import audit, auth_service, clock, devices, errors, notifications
+from app import audit, auth_service, clock, devices, errors, notifications, profile_service, rls, throttle
 from app.deps import CurrentAuth, DbSession, ReadyAuth, client_ip, session_problem
 from app.identifiers import normalize_identifier
 from app.models import Account, AuthSession, InviteCode, PatientAssignment, Role
@@ -13,6 +13,7 @@ from app.schemas import (
     ChangePasswordRequest,
     LoginRequest,
     MeResponse,
+    PhysiotherapistApplication,
     RefreshRequest,
     RegisterRequest,
     SessionOut,
@@ -31,18 +32,23 @@ from app.security import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-@router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, request: Request, db: DbSession) -> AuthResponse:
-    """Patient self-registration. An account is only ever created together with
-    its physiotherapist link, taken from a valid single-use invite code."""
-    identifier = normalize_identifier(body.identifier)
+def _identifier(raw: str) -> tuple[str, str]:
+    """("email" or "mobile", the normalized value), or a 422 for anything else."""
+    identifier = normalize_identifier(raw)
     if identifier is None:
         raise errors.ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "identifier_invalid",
             "Enter a valid email address or mobile number.",
         )
-    kind, value = identifier
+    return identifier
+
+
+@router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def register(body: RegisterRequest, request: Request, db: DbSession) -> AuthResponse:
+    """Patient self-registration. An account is only ever created together with
+    its physiotherapist link, taken from a valid single-use invite code."""
+    kind, value = _identifier(body.identifier)
     now = clock.utcnow()
     ip = client_ip(request)
 
@@ -56,6 +62,9 @@ def register(body: RegisterRequest, request: Request, db: DbSession) -> AuthResp
         raise errors.invite_invalid()
     physio = db.get(Account, invite.physiotherapist_id)
     if physio is None or not physio.is_active or physio.role != Role.physiotherapist:
+        raise errors.invite_invalid()
+    # A code made before its physiotherapist was rejected links nobody to them.
+    if not profile_service.is_verified(db, physio.id):
         raise errors.invite_invalid()
 
     if auth_service.find_account(db, kind, value) is not None:
@@ -80,7 +89,11 @@ def register(body: RegisterRequest, request: Request, db: DbSession) -> AuthResp
 
     invite.redeemed_at = now
     invite.redeemed_by = account.id
-    db.add(PatientAssignment(patient_id=account.id, physiotherapist_id=physio.id, assigned_at=now))
+    # Nobody is signed in yet, and a patient may never choose their own
+    # physiotherapist: the link is made by the system, from the invite code.
+    with rls.system(db):
+        db.add(PatientAssignment(patient_id=account.id, physiotherapist_id=physio.id, assigned_at=now))
+        db.flush()
     audit.record(
         db,
         "account.registered",
@@ -92,6 +105,53 @@ def register(body: RegisterRequest, request: Request, db: DbSession) -> AuthResp
             "physiotherapist_id": str(physio.id),
             "invite_code_id": str(invite.id),
         },
+        ip=ip,
+    )
+    tokens = auth_service.open_session(db, account, request.headers.get("user-agent"), ip)
+    db.commit()
+    return auth_service.auth_response(db, account, tokens)
+
+
+@router.post("/apply", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def apply(body: PhysiotherapistApplication, request: Request, db: DbSession) -> AuthResponse:
+    """A physiotherapist applies to join. The account is made at once, with
+    its profile pending: an admin checks the registration on the council's own
+    website before the physiotherapist can work with patients. The applicant
+    is signed in, to see how their application stands."""
+    kind, value = _identifier(body.identifier)
+    now = clock.utcnow()
+    ip = client_ip(request)
+    # Before anything is made or anyone is notified (app.throttle).
+    throttle.check_application(db, ip)
+
+    if auth_service.find_account(db, kind, value) is not None:
+        raise errors.registration_failed()
+    account = Account(
+        id=uuid.uuid4(),
+        full_name=body.full_name,
+        email=value if kind == "email" else None,
+        mobile=value if kind == "mobile" else None,
+        password_hash=hash_password(body.password),
+        role=Role.physiotherapist,
+        created_at=now,
+    )
+    db.add(account)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise errors.registration_failed() from exc
+
+    # Pending, written by the system: an applicant can never verify themselves.
+    # A number someone else holds undoes the account too.
+    profile_service.add_application(db, account, body.licence_number, body.council)
+    audit.record(
+        db,
+        "account.applied",
+        actor_id=account.id,
+        target_type="account",
+        target_id=account.id,
+        detail={"role": Role.physiotherapist.value, "council": body.council},
         ip=ip,
     )
     tokens = auth_service.open_session(db, account, request.headers.get("user-agent"), ip)

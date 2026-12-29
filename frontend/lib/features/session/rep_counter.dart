@@ -36,10 +36,26 @@ class RepProfile {
   }
 }
 
+/// Not a joint: [RepProfile.joint] for an exercise counted by the angle
+/// between the two thighs rather than at one joint on each side.
+const thighsJoint = 'thighs';
+
 /// The exercises whose repetitions can be counted, by the exercise's slug.
 const repProfiles = <String, RepProfile>{
   // Hip-shoulder-elbow: about 15 with the arm by the side, 90 at shoulder height.
   'arm-abduction': RepProfile(joint: 'shoulder', rest: 30, peak: 70),
+  // The angle between the two thighs ([thighsJoint], pose_features.dart
+  // thighSpread), front view: about 0 standing, rising by as much as either
+  // leg is moved out. Chosen from the REHAB24-6 recordings: 10 and 20 counted
+  // the 210 leg-abduction repetitions of camera 17 best (out by 0.7 a video at
+  // 12 frames a second, against 2.7 for the hip angle used before).
+  'leg-abduction': RepProfile(joint: thighsJoint, rest: 10, peak: 20),
+  // Hip-knee-ankle, side view: 180 standing, about 90 for the front knee at
+  // the bottom of a lunge. The more bent knee is the front one.
+  'leg-lunge': RepProfile(joint: 'knee', rest: 160, peak: 115),
+  // Shoulder-elbow-wrist, side view: about 170 to 180 at the top of the
+  // plank, about 90 at the bottom.
+  'push-ups': RepProfile(joint: 'elbow', rest: 155, peak: 110),
   // Hip-knee-ankle: 180 standing, about 90 at the bottom of a squat.
   'squats': RepProfile(joint: 'knee', rest: 160, peak: 115),
 };

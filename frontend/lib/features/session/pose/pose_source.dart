@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/device/android_app.dart';
 import 'pose_models.dart';
 import 'pose_source_stub.dart'
     if (dart.library.js_interop) 'pose_source_web.dart';
@@ -20,9 +21,18 @@ class CameraException implements Exception {
     CameraProblem.failed => 'The camera could not be started',
   };
 
-  String get help => switch (problem) {
+  String get help => helpOn(androidApp: isAndroidApp);
+
+  /// A phone app is allowed the camera in the phone's settings, a web page in
+  /// the browser's.
+  String helpOn({required bool androidApp}) => switch (problem) {
     CameraProblem.unsupported =>
       'Open PhysioAI in a browser such as Chrome or Edge on a device with a camera.',
+    CameraProblem.permissionDenied when androidApp =>
+      'PhysioAI needs your camera to follow your movement. Try again and '
+          'choose Allow. If your phone no longer asks, open its Settings > '
+          'Apps > PhysioAI > Permissions and allow the camera there. '
+          'The video stays on your phone and is never uploaded.',
     CameraProblem.permissionDenied =>
       'PhysioAI needs your camera to follow your movement. Allow camera access '
           'for this site in your browser (the camera icon in the address bar), then try again. '
@@ -42,7 +52,8 @@ abstract class PoseSource {
 
   Stream<PoseFrame> get frames;
 
-  /// Width divided by height of the camera picture.
+  /// Width divided by height of the camera picture. It changes when a phone
+  /// is turned, together with the first frame of the turned picture.
   double get aspectRatio;
 
   /// The camera picture, mirrored so it behaves like a mirror.

@@ -74,6 +74,7 @@ class UserManagementRepository {
     required String identifier,
     required UserRole role,
     String? physiotherapistId,
+    String? licenceNumber,
   }) async {
     final json =
         await _api.post(
@@ -83,6 +84,8 @@ class UserManagementRepository {
                 'identifier': identifier,
                 'role': role.apiValue,
                 'physiotherapist_id': ?physiotherapistId,
+                // A physiotherapist's registration, checked by the admin.
+                'licence_number': ?licenceNumber,
               },
             )
             as Map<String, dynamic>;

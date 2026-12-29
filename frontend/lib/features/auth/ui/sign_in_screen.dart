@@ -228,12 +228,33 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         child: const Text('Create an account'),
                       ),
                     ],
+                    if (_role == UserRole.physiotherapist) ...[
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Divider(height: 1),
+                      ),
+                      Text('New physiotherapist?', style: text.titleMedium),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Apply with your registration number. An admin '
+                        'checks it before you can see patients.',
+                        style: text.bodySmall?.copyWith(
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        key: const Key('apply-to-join'),
+                        onPressed: _busy ? null : () => context.go('/apply'),
+                        child: const Text('Apply to join'),
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
           ),
-          if (!isPatient)
+          if (_role == UserRole.admin)
             Padding(
               padding: const EdgeInsets.only(top: 16),
               child: Text(

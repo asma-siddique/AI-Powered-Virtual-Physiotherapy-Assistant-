@@ -73,6 +73,14 @@ class _ReportDialogState extends ConsumerState<ReportDialog> {
         _busy = false;
         _error = 'Reports can be downloaded from the web app for now.';
       });
+    } on FileSavingCancelled {
+      if (mounted) setState(() => _busy = false);
+    } on FileSavingFailed {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'The report could not be saved there. Try another place.';
+      });
     }
   }
 

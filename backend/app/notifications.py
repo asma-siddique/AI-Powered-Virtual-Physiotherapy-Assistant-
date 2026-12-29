@@ -20,6 +20,17 @@ PATIENT_UNASSIGNED = "patient_unassigned"
 SESSION_FLAGGED = "session_flagged"
 SESSION_REMINDER = "session_reminder"
 SESSION_NOTE = "session_note"
+CHAT_MESSAGE = "chat_message"
+FEEDBACK_RECEIVED = "feedback_received"
+FEEDBACK_ANSWERED = "feedback_answered"
+# To admins: someone applied. To the applicant: their registration was decided.
+PHYSIOTHERAPIST_APPLIED = "physiotherapist_applied"
+PHYSIOTHERAPIST_REVIEWED = "physiotherapist_reviewed"
+# In-person visits. To the physiotherapist: someone asked for a time. To the
+# patient: it was accepted or declined. To either: the other side cancelled.
+APPOINTMENT_REQUESTED = "appointment_requested"
+APPOINTMENT_ANSWERED = "appointment_answered"
+APPOINTMENT_CANCELLED = "appointment_cancelled"
 
 _HOME = {Role.patient: "/patient", Role.physiotherapist: "/physio", Role.admin: "/admin"}
 

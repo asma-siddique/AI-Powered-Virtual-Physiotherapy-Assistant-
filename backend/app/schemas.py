@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -15,11 +16,12 @@ def checked_password(value: str) -> str:
     return value
 
 
-class RegisterRequest(BaseModel):
+class _NewAccount(BaseModel):
+    """What anyone creating their own account gives."""
+
     full_name: str = Field(min_length=2, max_length=120)
     identifier: str = Field(min_length=3, max_length=254, description="Email address or mobile number")
     password: str = Field(min_length=8, max_length=128)
-    invite_code: str = Field(min_length=4, max_length=32)
 
     @field_validator("full_name")
     @classmethod
@@ -33,6 +35,35 @@ class RegisterRequest(BaseModel):
     @classmethod
     def _password_policy(cls, value: str) -> str:
         return checked_password(value)
+
+
+class RegisterRequest(_NewAccount):
+    invite_code: str = Field(min_length=4, max_length=32)
+
+
+# Councils that register physiotherapists, by the short name stored with a
+# profile. One fixed name per council, so the same registration cannot be
+# claimed twice under two spellings.
+COUNCILS = {"AHPC": "Allied Health Professionals Council (Pakistan)"}
+Council = Literal["AHPC"]
+
+
+def tidy_registration_number(value: str) -> str:
+    """Written as on the certificate, but "ahpc 12" and "AHPC  12" are one number."""
+    value = " ".join(value.split()).upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9 /-]{1,39}", value):
+        raise ValueError("Enter the registration number as it is on the certificate.")
+    return value
+
+
+class PhysiotherapistApplication(_NewAccount):
+    """A physiotherapist applying to join. An admin checks the registration
+    on the council's own website before they can work with patients."""
+
+    licence_number: str = Field(min_length=2, max_length=40, description="Registration number")
+    council: Council = "AHPC"
+
+    _tidy_number = field_validator("licence_number")(tidy_registration_number)
 
 
 class LoginRequest(BaseModel):
@@ -83,10 +114,25 @@ class TokenPair(BaseModel):
     expires_in: int
 
 
+class RegistrationOut(BaseModel):
+    """A physiotherapist's own registration and where its review stands."""
+
+    # pending | verified | rejected
+    status: str
+    licence_number: str | None
+    council: str | None
+    council_name: str | None
+    # Why it was rejected, from the admin.
+    review_note: str | None
+
+
 class MeResponse(BaseModel):
     account: AccountOut
     # Set for patients only: the physiotherapist currently responsible for them.
     physiotherapist: PersonRef | None = None
+    # Physiotherapists only: their registration. The app shows nothing but a
+    # waiting page until its status is "verified"; the API refuses the rest.
+    registration: RegistrationOut | None = None
     # Patients only: whether the current advisory has been acknowledged. The app
     # sends a patient to the advisory screen while this is false.
     advisory_acknowledged: bool | None = None

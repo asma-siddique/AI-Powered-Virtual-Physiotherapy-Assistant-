@@ -35,6 +35,8 @@ ExerciseTemplate template(
       amber: 10,
       red: 15,
       correctiveMessage: 'Keep your knees in line with your toes.',
+      validated: true,
+      validationNote: 'REHAB24-6: tells incorrect from correct, AUC 0.71.',
     ),
     SeverityCheck(
       key: 'depth',
@@ -181,11 +183,71 @@ void main() {
         (5.0, 8.0, 12.0),
       );
       expect(checks[1]['red'], isNull);
+      // New numbers are not what the evidence validated: without a new note
+      // the check goes back to review-only.
+      expect((checks[0]['validated'], checks[1]['validated']), (false, false));
       // Back on the library, showing the new version.
       expect(find.textContaining('2 checks  ·  version 3'), findsOneWidget);
       expect(find.textContaining('Squats saved as version 3'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'a check is validated only with a note saying what validated it',
+    (tester) async {
+      final library = await openLibrary(tester);
+      await tapKey(tester, 'exercise-edit-squats');
+      expect(find.textContaining('Review only: measured'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('check-1-validated')));
+      await tester.tap(find.byKey(const Key('check-1-validated')));
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'save-exercise');
+      expect(library.updated, isEmpty);
+      expect(
+        find.text('Say what validated this check, or switch it off.'),
+        findsOneWidget,
+      );
+
+      await fill(
+        tester,
+        'check-1-note',
+        'Reviewed by Dr. Sarah Malik, 2 Dec 2026.',
+      );
+      await tapKey(tester, 'save-exercise');
+
+      final checks = library.updated.single.fields['checks'] as List;
+      // The untouched validated check keeps its validation and its note.
+      expect(
+        (checks[0]['validated'], checks[0]['validation_note']),
+        (true, 'REHAB24-6: tells incorrect from correct, AUC 0.71.'),
+      );
+      expect(
+        (checks[1]['validated'], checks[1]['validation_note']),
+        (true, 'Reviewed by Dr. Sarah Malik, 2 Dec 2026.'),
+      );
+    },
+  );
+
+  testWidgets('an exercise can be set to be done side-on to the camera', (
+    tester,
+  ) async {
+    final library = await openLibrary(tester);
+    await tapKey(tester, 'exercise-edit-squats');
+    expect(find.text('Facing the camera'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('ex-camera-view')));
+    await tapKey(tester, 'ex-camera-view');
+    await tester.tap(find.text('Side-on to the camera').last);
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'save-exercise');
+
+    expect(library.updated.single.fields['camera_view'], 'side');
+    expect(
+      library.exercises.firstWhere((e) => e.id == 'squats').cameraView,
+      'side',
+    );
+  });
 
   testWidgets('thresholds that do not increase are refused before saving', (
     tester,
@@ -261,6 +323,7 @@ void main() {
     final sent = library.created.single;
     expect(sent['name'], 'Glute Bridge');
     expect(sent['target_joints'], ['hip', 'knee']);
+    expect(sent['camera_view'], 'front'); // the default
     final check = (sent['checks'] as List).single;
     expect(check['key'], 'hip_height');
     expect((check['info'], check['amber'], check['red']), (5.0, 15.0, null));

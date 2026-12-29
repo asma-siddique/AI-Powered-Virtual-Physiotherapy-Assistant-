@@ -18,6 +18,11 @@ const _bodyAreas = {
   'whole_body': 'Whole body',
 };
 
+const _cameraViews = {
+  'front': 'Facing the camera',
+  'side': 'Side-on to the camera',
+};
+
 /// The joints the pose model can follow, in body order. The API accepts
 /// exactly these names.
 const _jointNames = {
@@ -48,7 +53,14 @@ class _CheckDraft {
       red = TextEditingController(
         text: check?.red == null ? '' : _number(check!.red!),
       ),
-      message = TextEditingController(text: check?.correctiveMessage ?? '');
+      message = TextEditingController(text: check?.correctiveMessage ?? ''),
+      validated = check?.validated ?? false,
+      note = TextEditingController(text: check?.validationNote ?? ''),
+      _levels = check == null ? null : _levelsOf(check),
+      _validatedNote = check?.validated == true ? check?.validationNote : null;
+
+  static String _levelsOf(SeverityCheck check) =>
+      '${check.info}|${check.amber}|${check.red}';
 
   /// Kept for existing checks, so recorded results keep referring to the same
   /// check after a rename. New checks get one from their label.
@@ -61,8 +73,29 @@ class _CheckDraft {
   final TextEditingController red;
   final TextEditingController message;
 
+  /// Whether it may give the patient feedback and pause a session.
+  bool validated;
+  final TextEditingController note;
+
+  /// The thresholds and note it was validated with, so that changing the
+  /// thresholds of a validated check without a new note does not carry the
+  /// old validation over to numbers nobody validated.
+  final String? _levels;
+  final String? _validatedNote;
+
+  /// Validated as it will be saved.
+  bool get stillValidated {
+    if (!validated) return false;
+    final levels =
+        '${double.tryParse(info.text.trim())}|'
+        '${double.tryParse(amber.text.trim())}|'
+        '${red.text.trim().isEmpty ? null : double.tryParse(red.text.trim())}';
+    final sameNote = note.text.trim() == (_validatedNote ?? '').trim();
+    return !(_validatedNote != null && sameNote && levels != _levels);
+  }
+
   void dispose() {
-    for (final c in [label, measure, unit, info, amber, red, message]) {
+    for (final c in [label, measure, unit, info, amber, red, message, note]) {
       c.dispose();
     }
   }
@@ -133,6 +166,7 @@ class _ExerciseFormState extends ConsumerState<_ExerciseForm> {
     text: widget.exercise?.instructions,
   );
   late String _bodyArea = widget.exercise?.bodyArea ?? 'whole_body';
+  late String _cameraView = widget.exercise?.cameraView ?? 'front';
   late final List<_CheckDraft> _checks = [
     for (final check in widget.exercise?.checks ?? const <SeverityCheck>[])
       _CheckDraft(check),
@@ -185,6 +219,7 @@ class _ExerciseFormState extends ConsumerState<_ExerciseForm> {
       'name': _name.text.trim(),
       'domain': _domain.text.trim(),
       'body_area': _bodyArea,
+      'camera_view': _cameraView,
       'primary_targets': _targets.text.trim(),
       'target_joints': _jointList,
       'movement_pattern': _movement.text.trim(),
@@ -208,6 +243,10 @@ class _ExerciseFormState extends ConsumerState<_ExerciseForm> {
                 ? null
                 : double.parse(check.red.text.trim()),
             'corrective_message': check.message.text.trim(),
+            'validated': check.stillValidated,
+            'validation_note': check.note.text.trim().isEmpty
+                ? null
+                : check.note.text.trim(),
           },
       ],
     };
@@ -366,6 +405,30 @@ class _ExerciseFormState extends ConsumerState<_ExerciseForm> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 16),
+                LabeledField(
+                  label: 'Camera view',
+                  helper:
+                      'Which way the patient faces the camera. Knee alignment '
+                      'and a sideways lean are only seen from the front; a '
+                      'forward lean, hip sag and depth only from the side.',
+                  child: DropdownButtonFormField<String>(
+                    key: const Key('ex-camera-view'),
+                    initialValue: _cameraViews.containsKey(_cameraView)
+                        ? _cameraView
+                        : 'front',
+                    isExpanded: true,
+                    items: [
+                      for (final entry in _cameraViews.entries)
+                        DropdownMenuItem(
+                          value: entry.key,
+                          child: Text(entry.value),
+                        ),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _cameraView = value ?? _cameraView),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 LabeledField(
@@ -648,6 +711,42 @@ class _ExerciseFormState extends ConsumerState<_ExerciseForm> {
                   _required(v, 5, 'Write the message the patient will see.'),
             ),
           ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            key: Key('check-$index-validated'),
+            contentPadding: EdgeInsets.zero,
+            value: check.validated,
+            onChanged: _busy
+                ? null
+                : (on) => setState(() => check.validated = on),
+            title: const Text('Validated'),
+            subtitle: Text(
+              check.validated
+                  ? 'Gives the patient feedback and, with a RED threshold, '
+                        'pauses the session.'
+                  : 'Review only: measured and shown to physiotherapists, '
+                        'never to the patient, and never pauses a session. '
+                        'Validate it once the data or a physiotherapist '
+                        'supports these thresholds.',
+            ),
+          ),
+          if (check.validated)
+            LabeledField(
+              label: 'What validated it',
+              helper:
+                  'The evidence in the data, or who reviewed it and when. '
+                  'Changing the thresholds needs a new note.',
+              child: TextFormField(
+                key: Key('check-$index-note'),
+                controller: check.note,
+                maxLength: 200,
+                validator: (v) => _required(
+                  v,
+                  5,
+                  'Say what validated this check, or switch it off.',
+                ),
+              ),
+            ),
         ],
       ),
     );

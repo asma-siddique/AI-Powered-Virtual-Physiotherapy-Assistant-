@@ -6,9 +6,11 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
+import '../appointments/appointments_repository.dart';
 import '../auth/auth_controller.dart';
 import '../shell/page_widgets.dart';
 import 'physio_repository.dart';
+import 'reference_dialog.dart';
 import 'report_dialog.dart';
 
 class PhysioDashboardPage extends ConsumerWidget {
@@ -24,6 +26,15 @@ class PhysioDashboardPage extends ConsumerWidget {
     final activeCodes = invites.valueOrNull
         ?.where((code) => code.isActive)
         .length;
+    // Refreshed by the bell when a flagged-session notice arrives
+    // (SCRUM-427).
+    final toReview = ref.watch(flaggedSessionsProvider('unreviewed'));
+    final visits = [
+      for (final item
+          in ref.watch(physioAppointmentsProvider).valueOrNull ??
+              const <Appointment>[])
+        if (item.isOpen && item.status == AppointmentStatus.pending) item,
+    ].length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -32,6 +43,30 @@ class PhysioDashboardPage extends ConsumerWidget {
           title: '${greetingFor(DateTime.now())}, ${user.account.fullName}',
           subtitle: 'Invite patients and see who is on your roster.',
         ),
+        if (visits > 0) ...[
+          AppCard(
+            key: const Key('visits-to-answer'),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            accent: AppColors.severityAmber,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    visits == 1
+                        ? '1 patient is waiting for an answer about a visit.'
+                        : '$visits patients are waiting for an answer about '
+                              'a visit.',
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => context.go('/physio/appointments'),
+                  child: const Text('Answer'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         ResponsiveRow(
           breakpoint: 560,
           children: [
@@ -46,6 +81,21 @@ class PhysioDashboardPage extends ConsumerWidget {
               value: activeCodes?.toString() ?? '-',
               label: 'Unused invite codes',
               accent: AppColors.primary,
+            ),
+            Semantics(
+              button: true,
+              label: 'Open flagged sessions',
+              child: InkWell(
+                key: const Key('flagged-count'),
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => context.go('/physio/flagged'),
+                child: StatCard(
+                  icon: Icons.flag_outlined,
+                  value: toReview.valueOrNull?.length.toString() ?? '-',
+                  label: 'Flagged sessions to review',
+                  accent: AppColors.severityRed,
+                ),
+              ),
             ),
           ],
         ),
@@ -245,9 +295,21 @@ class _InviteRow extends StatelessWidget {
 }
 
 class _PatientRow extends StatelessWidget {
-  const _PatientRow({required this.patient, this.onPlan, this.onReport});
+  const _PatientRow({
+    required this.patient,
+    this.onOpen,
+    this.onPlan,
+    this.onReport,
+    this.onReference,
+  });
 
   final PatientSummary patient;
+
+  /// Opens the patient's own page; the name becomes a link when set.
+  final VoidCallback? onOpen;
+
+  /// Opens the patient's own references; shown as a button when set.
+  final VoidCallback? onReference;
 
   /// Opens the report export for this patient; shown as a button when set.
   final VoidCallback? onReport;
@@ -282,13 +344,18 @@ class _PatientRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    patient.fullName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+                  InkWell(
+                    key: Key('open-patient-${patient.id}'),
+                    onTap: onOpen,
+                    child: Text(
+                      patient.fullName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: onOpen == null ? null : AppColors.primary,
+                      ),
                     ),
                   ),
                   Text(
@@ -326,6 +393,12 @@ class _PatientRow extends StatelessWidget {
                 child: const Text('Plan'),
               ),
             ],
+            if (onReference != null)
+              TextButton(
+                key: Key('reference-for-${patient.id}'),
+                onPressed: onReference,
+                child: const Text('Reference'),
+              ),
             if (onReport != null)
               TextButton(
                 key: Key('report-for-${patient.id}'),
@@ -369,11 +442,16 @@ class PhysioPatientsPage extends ConsumerWidget {
               for (final patient in patients)
                 _PatientRow(
                   patient: patient,
+                  onOpen: () => context.go('/physio/patients/${patient.id}'),
                   onPlan: () =>
                       context.go('/physio/plan-builder?patient=${patient.id}'),
                   onReport: () => showDialog<void>(
                     context: context,
                     builder: (context) => ReportDialog(patient: patient),
+                  ),
+                  onReference: () => showDialog<void>(
+                    context: context,
+                    builder: (context) => ReferenceDialog(patient: patient),
                   ),
                 ),
           ],

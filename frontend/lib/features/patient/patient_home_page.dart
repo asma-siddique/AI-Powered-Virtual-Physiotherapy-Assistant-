@@ -291,6 +291,13 @@ class PatientHomePage extends ConsumerWidget {
                             ),
                           ],
                         ),
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        key: const Key('home-appointments'),
+                        onPressed: () => context.go('/patient/appointments'),
+                        icon: const Icon(Icons.event_outlined, size: 18),
+                        label: const Text('See a physiotherapist in person'),
+                      ),
                     ],
                   ),
                 ),
@@ -377,11 +384,13 @@ class _Hero extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              Text(
-                                'AI COACH READY',
-                                style: AppTheme.labelBold.copyWith(
-                                  color: Colors.white,
-                                  fontSize: 11,
+                              Flexible(
+                                child: Text(
+                                  'AI COACH READY',
+                                  style: AppTheme.labelBold.copyWith(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                  ),
                                 ),
                               ),
                             ],
@@ -494,16 +503,21 @@ class _TodayProgress extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(
-              "TODAY'S PLAN",
-              style: AppTheme.labelBold.copyWith(color: AppColors.textMuted),
+            Expanded(
+              child: Text(
+                "TODAY'S PLAN",
+                style: AppTheme.labelBold.copyWith(color: AppColors.textMuted),
+              ),
             ),
-            const Spacer(),
-            Text(
-              '$done of $total completed',
-              style: AppTheme.labelBold.copyWith(
-                color: AppColors.primary,
-                letterSpacing: 0.2,
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                '$done of $total completed',
+                textAlign: TextAlign.end,
+                style: AppTheme.labelBold.copyWith(
+                  color: AppColors.primary,
+                  letterSpacing: 0.2,
+                ),
               ),
             ),
           ],

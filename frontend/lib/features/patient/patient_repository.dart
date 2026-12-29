@@ -38,6 +38,19 @@ final patientSessionsProvider = FutureProvider.autoDispose<List<SessionBrief>>(
   (ref) => ref.watch(patientRepositoryProvider).sessions(),
 );
 
+/// The patient's history with filters (SCRUM-324): each filter is its own
+/// request, so a new filter never shows what an earlier one found.
+final patientHistoryProvider = FutureProvider.autoDispose
+    .family<List<SessionBrief>, HistoryFilter>(
+      (ref, filter) => ref
+          .watch(patientRepositoryProvider)
+          .sessions(
+            exerciseId: filter.exerciseId,
+            since: filter.since,
+            until: filter.until,
+          ),
+    );
+
 class PatientRepository {
   PatientRepository(this._api);
 
@@ -99,6 +112,34 @@ class PatientRepository {
           '/patient/sessions/$sessionId/acknowledge',
           body: {'repetition_id': repetitionId},
         )
+        as Map<String, dynamic>,
+  );
+
+  /// Asks the server to pause the session because the camera has not seen
+  /// the patient for [outOfViewMs] milliseconds. The server decides: when it
+  /// is not long enough yet, or the patient is resting between sets, it
+  /// answers `pause_not_due` (an [ApiException]) and the session carries on.
+  Future<ExerciseSession> pauseOutOfView({
+    required String sessionId,
+    required int outOfViewMs,
+  }) async => ExerciseSession.fromJson(
+    await _api.post(
+          '/patient/sessions/$sessionId/pauses',
+          body: {
+            'reason': SessionPause.outOfView,
+            'out_of_view_ms': outOfViewMs,
+          },
+        )
+        as Map<String, dynamic>,
+  );
+
+  /// Ends an out-of-view pause because the patient is back in position. The
+  /// pause stays on record for the physiotherapist.
+  Future<ExerciseSession> resumePause({
+    required String sessionId,
+    required String pauseId,
+  }) async => ExerciseSession.fromJson(
+    await _api.post('/patient/sessions/$sessionId/pauses/$pauseId/resume')
         as Map<String, dynamic>,
   );
 
@@ -168,8 +209,16 @@ class PatientRepository {
         as Map<String, dynamic>,
   );
 
-  Future<ExerciseSession> endSession(String id) async =>
-      ExerciseSession.fromJson(
-        await _api.post('/patient/sessions/$id/end') as Map<String, dynamic>,
-      );
+  /// Ends the session, with how many milliseconds each repetition's
+  /// feedback took to appear on screen (US 3.4), when they were measured.
+  Future<ExerciseSession> endSession(
+    String id, {
+    List<int> feedbackMs = const [],
+  }) async => ExerciseSession.fromJson(
+    await _api.post(
+          '/patient/sessions/$id/end',
+          body: feedbackMs.isEmpty ? null : {'feedback_ms': feedbackMs},
+        )
+        as Map<String, dynamic>,
+  );
 }

@@ -1,0 +1,43 @@
+# The hosted API, for Render (https://render.com). Render reads this file when
+# the repository is added as a Blueprint; docs/mobile-and-hosting.md has the
+# steps. The values marked `sync: false` are asked for there and are never
+# written in this repository.
+services:
+  - type: web
+    name: physioai-api
+    runtime: python
+    plan: free
+    # The nearest region to Pakistan; put the Supabase project here too.
+    region: singapore
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # The database is brought up to date before the new version answers.
+    startCommand: >-
+      alembic upgrade head &&
+      python -m app.first_admin &&
+      uvicorn app.main:app --host 0.0.0.0 --port $PORT
+      --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: ENVIRONMENT
+        value: production
+      # Supabase > Connect > Session pooler. Not the "Direct connection":
+      # that one is IPv6 only, which Render cannot reach.
+      - key: DATABASE_URL
+        sync: false
+      # Signs the sign-in tokens. Render makes one up and keeps it.
+      - key: JWT_SECRET
+        generateValue: true
+      # The first person who can sign in; see app/first_admin.py.
+      - key: FIRST_ADMIN_EMAIL
+        sync: false
+      - key: FIRST_ADMIN_PASSWORD
+        sync: false
+      - key: BIGDATA_ENABLED
+        value: "false"
+      # The web app published from this repository by GitHub Pages. The
+      # Android app needs no entry: only browsers ask.
+      - key: CORS_ORIGIN_REGEX
+        value: ^https://asma-siddique\.github\.io$

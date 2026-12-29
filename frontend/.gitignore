@@ -43,3 +43,12 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# The pose tracker's runtime and model, fetched by tool/fetch_pose_assets.sh.
+/web/pose/
+
+# From the Android workflow and tool/emulator_test.sh
+/build.log
+/test.log
+/device.log
+/PhysioAI.apk

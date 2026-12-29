@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import audit, clock, errors
 from app.deps import AdminUser, DbSession, client_ip
-from app.exercise_schemas import ExerciseCreate, ExerciseOut, ExerciseUpdate
+from app.exercise_schemas import ExerciseCreate, ExerciseOut, ExerciseUpdate, views_fit
 from app.models import ExerciseTemplate
 
 router = APIRouter(prefix="/admin/exercises", tags=["admin: exercise library"])
@@ -67,6 +67,19 @@ def update_exercise(
     """Edits the profile or thresholds. The new version applies to sessions that
     start afterwards; nothing already recorded is rescored."""
     template = _get(db, exercise_id, lock=True)
+    if body.checks is not None or body.camera_view is not None:
+        # The checks as they will be, filmed as the exercise will be.
+        checks = (
+            [(c.key, c.label) for c in body.checks]
+            if body.checks is not None
+            else [(c["key"], c["label"]) for c in template.checks]
+        )
+        try:
+            views_fit(checks, body.camera_view or template.camera_view)
+        except ValueError as exc:
+            raise errors.ApiError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "check_not_in_view", str(exc)
+            ) from exc
     changed = {
         field: {"from": getattr(template, field), "to": value}
         for field, value in body.model_dump(exclude_unset=True, exclude_none=True).items()

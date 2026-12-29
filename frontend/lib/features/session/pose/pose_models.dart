@@ -71,13 +71,20 @@ class PoseFrame {
     required this.timeMs,
     required this.brightness,
     this.landmarks = const {},
+    this.detectMs,
+    this.modeLevel = 0,
   });
 
   /// From the camera bridge's packed numbers: brightness, time, then x, y and
-  /// visibility for each of the 33 landmarks (or nothing when nobody is seen).
+  /// visibility for each of the 33 landmarks (or nothing when nobody is seen),
+  /// then how long detection took and the mode it ran in (SCRUM-344). An
+  /// older bridge sends neither of the last two.
   factory PoseFrame.fromPacked(Float32List data) {
+    const points = 33 * 3;
+    final withPose = data.length == 2 + points || data.length == 2 + points + 2;
+    final withTiming = data.length == 4 || data.length == 2 + points + 2;
     final landmarks = <String, Landmark>{};
-    if (data.length >= 2 + poseLandmarkNames.length * 3) {
+    if (withPose) {
       for (var i = 0; i < poseLandmarkNames.length; i++) {
         final at = 2 + i * 3;
         landmarks[poseLandmarkNames[i]] = Landmark(
@@ -91,6 +98,8 @@ class PoseFrame {
       brightness: data[0].toDouble(),
       timeMs: data[1].toDouble(),
       landmarks: landmarks,
+      detectMs: withTiming ? data[data.length - 2].toDouble() : null,
+      modeLevel: withTiming ? data[data.length - 1].round() : 0,
     );
   }
 
@@ -102,6 +111,14 @@ class PoseFrame {
 
   /// Empty when no person was found in the picture.
   final Map<String, Landmark> landmarks;
+
+  /// How long the pose tracker took on this frame, in milliseconds; null
+  /// when the bridge does not say.
+  final double? detectMs;
+
+  /// The mode the tracker ran in: 0 full, 1 smaller frames, 2 smaller and
+  /// fewer frames ([PoseMode]).
+  final int modeLevel;
 
   double visibilityOf(String name) => landmarks[name]?.visibility ?? 0;
 }
