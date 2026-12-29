@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_backdrop.dart';
+import '../../core/widgets/back_to.dart';
 import '../../core/widgets/common.dart';
 import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
@@ -93,6 +94,11 @@ class RoleShell extends ConsumerWidget {
           (best, item) => item.path.length > best.path.length ? item : best,
         );
     final wide = MediaQuery.sizeOf(context).width >= shellWideBreakpoint;
+    // Back on a phone: from any page to this person's home, and from there
+    // out of the app.
+    final onBack = location == role.homePath
+        ? null
+        : () => context.go(role.homePath);
     // Account & Security belongs to the person, not to the role's menu.
     final securityPath = '${role.homePath}/security';
     final onSecurity = location == securityPath;
@@ -146,7 +152,10 @@ class RoleShell extends ConsumerWidget {
           ),
         ),
         drawer: Drawer(child: SafeArea(child: sidebar)),
-        body: AppBackdrop(child: child),
+        body: BackTo(
+          onBack: onBack,
+          child: AppBackdrop(child: child),
+        ),
         bottomNavigationBar: role == UserRole.patient
             ? _PatientNavBar(location: location)
             : null,
@@ -154,72 +163,81 @@ class RoleShell extends ConsumerWidget {
     }
 
     return Scaffold(
-      body: AppBackdrop(
-        child: Row(
-          children: [
-            SizedBox(width: 256, child: sidebar),
-            Expanded(
-              child: Column(
-                children: [
-                  Container(
-                    height: 64,
-                    padding: const EdgeInsets.symmetric(horizontal: 40),
-                    decoration: BoxDecoration(
-                      // Frosted rather than solid, so the page's colour
-                      // carries on behind the bar.
-                      color: clinical ? null : barColor.withValues(alpha: 0.55),
-                      gradient: clinical ? AppColors.cardGradient : null,
-                      border: Border(
-                        bottom: BorderSide(
-                          color: clinical ? AppColors.navy : AppColors.divider,
+      body: BackTo(
+        onBack: onBack,
+        child: AppBackdrop(
+          child: Row(
+            children: [
+              SizedBox(width: 256, child: sidebar),
+              Expanded(
+                child: Column(
+                  children: [
+                    Container(
+                      height: 64,
+                      padding: const EdgeInsets.symmetric(horizontal: 40),
+                      decoration: BoxDecoration(
+                        // Frosted rather than solid, so the page's colour
+                        // carries on behind the bar.
+                        color: clinical
+                            ? null
+                            : barColor.withValues(alpha: 0.55),
+                        gradient: clinical ? AppColors.cardGradient : null,
+                        border: Border(
+                          bottom: BorderSide(
+                            color: clinical
+                                ? AppColors.navy
+                                : AppColors.divider,
+                          ),
                         ),
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        Text(
-                          title,
-                          style: AppTheme.headingMedium.copyWith(color: onBar),
-                        ),
-                        const Spacer(),
-                        bell(),
-                        const SizedBox(width: 8),
-                        Tooltip(
-                          message: 'Account & security',
-                          child: InkWell(
-                            key: const Key('open-account'),
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () => context.go(securityPath),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 4,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _Avatar(account: account, role: role),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    account.fullName,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelLarge
-                                        ?.copyWith(color: onBar),
-                                  ),
-                                ],
+                      child: Row(
+                        children: [
+                          Text(
+                            title,
+                            style: AppTheme.headingMedium.copyWith(
+                              color: onBar,
+                            ),
+                          ),
+                          const Spacer(),
+                          bell(),
+                          const SizedBox(width: 8),
+                          Tooltip(
+                            message: 'Account & security',
+                            child: InkWell(
+                              key: const Key('open-account'),
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => context.go(securityPath),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _Avatar(account: account, role: role),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      account.fullName,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(color: onBar),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  Expanded(child: child),
-                ],
+                    Expanded(child: child),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

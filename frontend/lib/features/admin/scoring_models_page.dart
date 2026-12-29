@@ -239,6 +239,15 @@ class _ScoringModelsPageState extends ConsumerState<ScoringModelsPage> {
           () => _error = 'Saving a file is only available in the browser.',
         );
       }
+    } on FileSavingCancelled {
+      // Closed without saving: nothing to say.
+    } on FileSavingFailed {
+      if (mounted) {
+        setState(
+          () =>
+              _error = 'The file could not be saved there. Try another place.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

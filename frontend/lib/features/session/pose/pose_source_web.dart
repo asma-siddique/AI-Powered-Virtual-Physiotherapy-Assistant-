@@ -34,7 +34,10 @@ PoseSource createPoseSource() => _WebPoseSource();
 class _WebPoseSource implements PoseSource {
   final _frames = StreamController<PoseFrame>.broadcast();
   double _aspect = 4 / 3;
-  bool _stopped = false;
+
+  /// Goes up with every start and stop, so a start that was overtaken knows
+  /// not to carry on.
+  int _generation = 0;
 
   /// Steps the tracker down on a slow device and back up when it can
   /// (SCRUM-344). A new one for every start.
@@ -48,6 +51,7 @@ class _WebPoseSource implements PoseSource {
 
   @override
   Future<void> start() async {
+    final mine = ++_generation;
     final bridge = _bridge;
     if (bridge == null) throw const CameraException(CameraProblem.unsupported);
     final String outcome;
@@ -69,13 +73,9 @@ class _WebPoseSource implements PoseSource {
         throw const CameraException(CameraProblem.failed);
     }
     // Switched off while the camera was still starting (the screen was
-    // left): do not leave it running with nobody listening.
-    if (_stopped) {
-      bridge.stop();
-      return;
-    }
-    final aspect = bridge.aspect().toDartDouble;
-    if (aspect.isFinite && aspect > 0) _aspect = aspect;
+    // left): the bridge has let go of the camera already.
+    if (mine != _generation) return;
+    _readAspect(bridge);
     if (!_viewRegistered) {
       ui_web.platformViewRegistry.registerViewFactory(
         _viewType,
@@ -87,6 +87,8 @@ class _WebPoseSource implements PoseSource {
     bridge.onFrame(
       ((JSFloat32Array data) {
         if (_frames.isClosed) return;
+        // A phone's browser turns the picture when the phone is turned.
+        _readAspect(bridge);
         final frame = PoseFrame.fromPacked(data.toDart);
         final changed = _modes.add(frame);
         if (changed != null) {
@@ -101,14 +103,19 @@ class _WebPoseSource implements PoseSource {
     );
   }
 
+  void _readAspect(_PoseBridge bridge) {
+    final aspect = bridge.aspect().toDartDouble;
+    if (aspect.isFinite && aspect > 0) _aspect = aspect;
+  }
+
   @override
   Widget preview() => const HtmlElementView(viewType: _viewType);
 
   @override
   Future<void> stop() async {
-    _stopped = true;
+    // The stream stays open: "Try again" starts this same source again.
+    _generation++;
     _bridge?.onFrame(null);
     _bridge?.stop();
-    await _frames.close();
   }
 }

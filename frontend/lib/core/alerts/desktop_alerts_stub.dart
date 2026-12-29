@@ -1,8 +1,11 @@
+import '../device/android_app.dart';
 import 'desktop_alerts.dart';
+import 'phone_alerts_android.dart';
 
-DesktopAlerts createDesktopAlerts() => _NoAlerts();
+DesktopAlerts createDesktopAlerts() =>
+    isAndroidApp ? AndroidAlerts() : _NoAlerts();
 
-/// Outside the browser there are no desktop alerts yet.
+/// Neither a browser nor Android: there are no alerts yet.
 class _NoAlerts implements DesktopAlerts {
   @override
   AlertPermission get permission => AlertPermission.unsupported;

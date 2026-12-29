@@ -12,3 +12,6 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# The pose model, fetched by app/build.gradle.kts on the first build.
+/app/src/main/assets/pose_landmarker_lite.task

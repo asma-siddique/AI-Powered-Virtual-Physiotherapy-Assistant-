@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ui_components.dart';
+import '../../core/widgets/back_to.dart';
 import '../auth/auth_controller.dart';
 import 'session_screen.dart';
 
@@ -404,44 +405,47 @@ class _SessionEntryState extends ConsumerState<SessionEntry> {
       ),
       true => Scaffold(
         backgroundColor: AppColors.background,
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        key: const Key('tips-leave'),
-                        onPressed: () => context.go('/patient/plan'),
-                        icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                        label: const Text('Back to my plan'),
+        body: BackTo(
+          onBack: () => context.go('/patient/plan'),
+          child: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          key: const Key('tips-leave'),
+                          onPressed: () => context.go('/patient/plan'),
+                          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                          label: const Text('Back to my plan'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Getting ready for your first session',
-                      style: AppTheme.headingLarge,
-                    ),
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppColors.border),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Getting ready for your first session',
+                        style: AppTheme.headingLarge,
                       ),
-                      child: SessionTips(
-                        doneLabel: 'Start camera check',
-                        onDone: _done,
-                        onSkip: _done,
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: SessionTips(
+                          doneLabel: 'Start camera check',
+                          onDone: _done,
+                          onSkip: _done,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/alerts/desktop_alerts.dart';
 import '../../core/api/api_exception.dart';
+import '../../core/device/android_app.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
 import '../appointments/appointments_repository.dart';
@@ -222,13 +223,18 @@ class _NotificationsDialogState extends ConsumerState<_NotificationsDialog> {
     return switch (alerts.permission) {
       AlertPermission.unsupported => const SizedBox.shrink(),
       AlertPermission.granted => Text(
-        'Desktop alerts are on while PhysioAI is open.',
+        isAndroidApp
+            ? 'Phone alerts are on while PhysioAI is running.'
+            : 'Desktop alerts are on while PhysioAI is open.',
         key: const Key('desktop-alerts-on'),
         style: muted,
       ),
       AlertPermission.denied => Text(
-        'Desktop alerts are blocked. Allow notifications for this site in '
-        'your browser to turn them on.',
+        isAndroidApp
+            ? 'Phone alerts are blocked. Allow notifications for PhysioAI in '
+                  'your phone\'s settings to turn them on.'
+            : 'Desktop alerts are blocked. Allow notifications for this site in '
+                  'your browser to turn them on.',
         key: const Key('desktop-alerts-blocked'),
         style: muted,
       ),
@@ -241,7 +247,9 @@ class _NotificationsDialogState extends ConsumerState<_NotificationsDialog> {
             if (mounted) setState(() {});
           },
           icon: const Icon(Icons.notifications_active_outlined, size: 18),
-          label: const Text('Turn on desktop alerts'),
+          label: Text(
+            isAndroidApp ? 'Turn on phone alerts' : 'Turn on desktop alerts',
+          ),
         ),
       ),
     };

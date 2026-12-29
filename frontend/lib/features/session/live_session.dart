@@ -17,9 +17,10 @@ class LiveSessionEngine {
     required this.sets,
     required this.repsPerSet,
     required this.minVisibility,
-    required this.aspectRatio,
+    required double aspectRatio,
     this.series,
-  }) : checkKeys = List.unmodifiable(checkKeys),
+  }) : _aspectRatio = aspectRatio,
+       checkKeys = List.unmodifiable(checkKeys),
        _counter = repProfiles[exerciseSlug] == null
            ? null
            : RepCounter(repProfiles[exerciseSlug]!);
@@ -34,7 +35,8 @@ class LiveSessionEngine {
   final double minVisibility;
 
   /// Width over height of the camera picture; angles are skewed without it.
-  final double aspectRatio;
+  double get aspectRatio => _aspectRatio;
+  double _aspectRatio;
 
   /// Set when a trained model scores the session: every frame of a
   /// repetition is then kept, measured the way the model was trained.
@@ -75,6 +77,14 @@ class LiveSessionEngine {
 
   /// True once every prescribed set has all its repetitions.
   bool get prescriptionDone => _set > sets;
+
+  /// The phone was turned, so the picture has another shape. A movement half
+  /// seen in the old one cannot be measured in the new one: it is forgotten,
+  /// and counting starts again from the resting position.
+  void turnPicture(double aspectRatio) {
+    _aspectRatio = aspectRatio;
+    interrupt();
+  }
 
   /// Whether this version can measure a check for this exercise.
   bool _measurable(String key) => isCheckSupported(key, exerciseSlug);

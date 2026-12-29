@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'core/widgets/back_to.dart';
 import 'features/account/security_page.dart';
 import 'features/account/set_password_screen.dart';
 import 'features/admin/admin_pages.dart';
@@ -121,7 +122,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/', builder: (context, state) => const WelcomeScreen()),
       GoRoute(
         path: '/sign-in',
-        builder: (context, state) => const ChooseRoleScreen(),
+        builder: (context, state) => BackTo(
+          onBack: () => context.go('/'),
+          child: const ChooseRoleScreen(),
+        ),
         routes: [
           GoRoute(
             path: ':role',
@@ -137,9 +141,18 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/register',
-        builder: (context, state) => const RegisterScreen(),
+        builder: (context, state) => BackTo(
+          onBack: () => context.go('/sign-in/patient'),
+          child: const RegisterScreen(),
+        ),
       ),
-      GoRoute(path: '/apply', builder: (context, state) => const ApplyScreen()),
+      GoRoute(
+        path: '/apply',
+        builder: (context, state) => BackTo(
+          onBack: () => context.go('/sign-in/physiotherapist'),
+          child: const ApplyScreen(),
+        ),
+      ),
       // Outside the shells on purpose: no sidebar, nowhere else to go.
       GoRoute(
         path: setPasswordPath,

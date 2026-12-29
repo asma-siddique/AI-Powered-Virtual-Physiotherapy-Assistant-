@@ -1,11 +1,14 @@
 import 'package:flutter/widgets.dart';
 
+import '../../../core/device/android_app.dart';
 import 'pose_models.dart';
 import 'pose_source.dart';
+import 'pose_source_android.dart';
 
-/// Used where the browser camera bridge does not exist (the Android and iOS
-/// builds, and tests). Pose tracking on those platforms is not built yet.
-PoseSource createPoseSource() => _UnsupportedPoseSource();
+/// Used where the browser camera bridge does not exist: the phone's own
+/// camera on Android. iOS is not built yet, and tests bring their own.
+PoseSource createPoseSource() =>
+    isAndroidApp ? AndroidPoseSource() : _UnsupportedPoseSource();
 
 class _UnsupportedPoseSource implements PoseSource {
   @override

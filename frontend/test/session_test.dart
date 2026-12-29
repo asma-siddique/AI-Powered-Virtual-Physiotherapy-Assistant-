@@ -122,6 +122,9 @@ class FakeCamera implements PoseSource {
     await _frames.close();
   }
 
+  /// The phone is turned: the next frames are of a picture this shape.
+  void turn(double aspect) => _aspect = aspect;
+
   void show(PoseFrame frame) {
     if (stopped) {
       throw StateError('The camera was switched off; it has no more frames.');

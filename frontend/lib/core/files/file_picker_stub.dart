@@ -1,5 +1,7 @@
+import '../device/android_app.dart';
+import 'device_files_android.dart';
 import 'file_picker.dart';
 
-/// Outside the browser there is no file chooser to open yet.
+/// Outside the browser: Android's own file screen; nothing elsewhere yet.
 Future<PickedTextFile?> pickTextFile(String accept) =>
-    throw const FilePickingUnsupported();
+    isAndroidApp ? pickOnAndroid() : throw const FilePickingUnsupported();

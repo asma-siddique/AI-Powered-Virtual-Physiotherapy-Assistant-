@@ -45,6 +45,22 @@ class ApiClient {
 
   Future<bool>? _refreshing;
 
+  /// When the server last answered anything.
+  DateTime? _lastAnswer;
+
+  /// How long to wait for an answer. A free host puts the API to sleep when
+  /// nobody has used it for a while and takes up to a minute to wake it, so
+  /// the first request after a quiet spell is given that long.
+  @visibleForTesting
+  Duration get patience {
+    final last = _lastAnswer;
+    final mayBeAsleep =
+        baseUrl.startsWith('https://') &&
+        (last == null ||
+            DateTime.now().difference(last) > const Duration(minutes: 10));
+    return Duration(seconds: mayBeAsleep ? 75 : 20);
+  }
+
   Future<dynamic> get(String path, {bool auth = true}) =>
       _send('GET', path, auth: auth);
 
@@ -100,7 +116,8 @@ class ApiClient {
       response = await _http
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 20));
+          .timeout(patience);
+      _lastAnswer = DateTime.now();
     } catch (_) {
       throw _unreachable();
     }

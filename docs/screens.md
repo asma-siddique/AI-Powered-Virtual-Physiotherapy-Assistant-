@@ -133,11 +133,11 @@ From the Jira plan, not built yet:
 
 | What | Jira | Notes |
 |---|---|---|
-| Notification preferences screen | SCRUM-424, SCRUM-107 | Which kinds of notification each person wants |
 | Push notifications (app closed) | SCRUM-60, SCRUM-405 | Needs a Firebase project and its credentials |
 | High pain flags the session and alerts the physiotherapist | SCRUM-395 | Pain is logged today but does not flag a session; the physio's reference document also asks for an in-session pain stop |
 | Clinical review of the thresholds | SCRUM-371, SCRUM-372, SCRUM-409 | The review sheet is with the physiotherapist; apply the answers in a migration |
-| Pose tracking on Android and iOS | SCRUM-169 | The app shows a message on phones; tracking is web only |
+| Pose tracking on a real Android phone | SCRUM-169, SCRUM-170, SCRUM-171 | Built and run on an emulator; frame rate and accuracy on real phones are not measured ([mobile-and-hosting.md](mobile-and-hosting.md)) |
+| Pose tracking on iOS | SCRUM-169 | The app shows a message; building for iOS needs a Mac |
 | Data retention rule | SCRUM-79 (8.2) | How long session data is kept is not decided |
-| Hosted demo and its measurements | SCRUM-132, SCRUM-143, SCRUM-566 | No API host chosen yet |
+| Hosted demo and its measurements | SCRUM-132, SCRUM-143, SCRUM-566 | `render.yaml` is ready; the Render and Supabase accounts are not made yet ([mobile-and-hosting.md](mobile-and-hosting.md)) |
 | Live counts on the dashboard (Redis) and the caseload (Neo4j) | none | The endpoints exist (`/physio/live-sessions`, `/physio/insights/caseload`); no screen uses them yet |

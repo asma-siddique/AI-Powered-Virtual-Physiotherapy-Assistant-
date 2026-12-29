@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/alerts/desktop_alerts.dart';
 import '../../core/api/api_exception.dart';
+import '../../core/device/android_app.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/ui_components.dart';
@@ -140,25 +141,31 @@ class _DeviceAlertsState extends ConsumerState<_DeviceAlerts> {
     final permission = ref.watch(desktopAlertsProvider).permission;
     return switch (permission) {
       AlertPermission.granted => const SizedBox.shrink(),
-      AlertPermission.denied => const InlineBanner(
-        key: Key('push-refused'),
+      AlertPermission.denied => InlineBanner(
+        key: const Key('push-refused'),
         tone: BannerTone.warning,
         icon: Icons.notifications_off_outlined,
-        message:
-            'This browser is blocking alerts from PhysioAI, so device alerts '
-            'cannot appear. To get them, allow notifications for this site '
-            'in your browser\'s settings, then come back. Everything still '
-            'appears in the app.',
+        message: isAndroidApp
+            ? 'Your phone is blocking alerts from PhysioAI, so device alerts '
+                  'cannot appear. To get them, allow notifications in your phone\'s '
+                  'Settings > Apps > PhysioAI, then come back. Everything still '
+                  'appears in the app.'
+            : 'This browser is blocking alerts from PhysioAI, so device alerts '
+                  'cannot appear. To get them, allow notifications for this site '
+                  'in your browser\'s settings, then come back. Everything still '
+                  'appears in the app.',
       ),
       AlertPermission.undecided => Column(
         key: const Key('push-ask'),
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const InlineBanner(
+          InlineBanner(
             tone: BannerTone.info,
-            message:
-                'Device alerts need your permission first. Your browser will '
-                'ask you.',
+            message: isAndroidApp
+                ? 'Device alerts need your permission first. Your phone will '
+                      'ask you.'
+                : 'Device alerts need your permission first. Your browser will '
+                      'ask you.',
           ),
           const SizedBox(height: 8),
           SecondaryButton(

@@ -8,9 +8,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/animations.dart';
 import '../../core/api/api_exception.dart';
+import '../../core/device/android_app.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/voice/voice_coach.dart';
+import '../../core/widgets/back_to.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/hologram/holo_figure.dart';
 import '../../core/widgets/ui_components.dart';
@@ -292,7 +294,26 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     if (mounted) await _startCamera();
   }
 
+  /// The phone was turned: everything measured from here on is measured in
+  /// the picture's new shape.
+  void _followTurn() {
+    final tracker = _tracker;
+    final aspect = _source.aspectRatio;
+    if (tracker == null) return;
+    if ((tracker.aspectRatio - aspect).abs() > 0.01) {
+      _tracker = PrecheckTracker(tracker.requirements, aspectRatio: aspect);
+    }
+    final engine = _engine;
+    if (engine != null && (engine.aspectRatio - aspect).abs() > 0.01) {
+      engine.turnPicture(aspect);
+      // The picture's box takes the new shape too.
+      setState(() {});
+    }
+  }
+
   void _onFrame(PoseFrame frame) {
+    if (!mounted) return;
+    if (!_starting) _followTurn();
     final tracker = _tracker;
     if (tracker == null || !mounted) return;
     if (_session != null) _follow(frame);
@@ -937,61 +958,72 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.navyDeep,
-      body: DecoratedBox(
-        decoration: const BoxDecoration(gradient: AppColors.sessionGradient),
-        child: Stack(
-          children: [
-            // Soft coloured light in the corners of the room.
-            const Positioned(
-              left: -160,
-              top: -160,
-              child: _Glow(color: AppColors.primaryMint, size: 420),
-            ),
-            const Positioned(
-              right: -200,
-              bottom: -220,
-              child: _Glow(color: Color(0xFF5C6BC0), size: 520),
-            ),
-            SafeArea(
-              child: Column(
-                children: [
-                  _topBar(requirements.valueOrNull, narrow),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(
-                        narrow ? 12 : 32,
-                        narrow ? 8 : 16,
-                        narrow ? 12 : 32,
-                        32,
-                      ),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1280),
-                          child: AsyncSection(
-                            value: requirements,
-                            onRetry: () => ref.invalidate(
-                              precheckRequirementsProvider(widget.itemId),
+      body: BackTo(
+        // The same as the button at the top: a running session asks first.
+        onBack: () => _onLeave?.call(),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(gradient: AppColors.sessionGradient),
+          child: Stack(
+            children: [
+              // Soft coloured light in the corners of the room.
+              const Positioned(
+                left: -160,
+                top: -160,
+                child: _Glow(color: AppColors.primaryMint, size: 420),
+              ),
+              const Positioned(
+                right: -200,
+                bottom: -220,
+                child: _Glow(color: Color(0xFF5C6BC0), size: 520),
+              ),
+              SafeArea(
+                child: Column(
+                  children: [
+                    _topBar(requirements.valueOrNull, narrow),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                          narrow ? 12 : 32,
+                          narrow ? 8 : 16,
+                          narrow ? 12 : 32,
+                          32,
+                        ),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1280),
+                            child: AsyncSection(
+                              value: requirements,
+                              onRetry: () => ref.invalidate(
+                                precheckRequirementsProvider(widget.itemId),
+                              ),
+                              builder: _content,
                             ),
-                            builder: _content,
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  /// Leaving: out of the screen, or while a session is running, ending it.
+  /// Null while it is being ended.
+  VoidCallback? get _onLeave {
+    if (_ending) return null;
+    return _session != null && _finished == null ? _end : _leave;
   }
 
   /// Floating bar over the room: the way out, the exercise, the status.
   Widget _topBar(PrecheckRequirements? requirements, bool narrow) {
     final finished = _finished != null;
     final live = _session != null && !finished;
-    final onLeave = _ending ? null : (live ? _end : _leave);
+    final onLeave = _onLeave;
     final bar = Row(
       children: [
         live
@@ -1189,8 +1221,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       );
     }
     return ResponsiveRow(
-      breakpoint: 900,
-      flex: const [3, 2],
+      // A phone on its side is wide enough for both, and too low for one
+      // above the other.
+      breakpoint: _lowScreen ? 560 : 900,
+      flex: _lowScreen ? const [1, 1] : const [3, 2],
       children: [
         _camera(requirements),
         if (_session == null)
@@ -1222,7 +1256,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         ? AppColors.primaryMint
         : AppColors.navyLight;
     final stored = _lastStored;
-    return AnimatedContainer(
+    final picture = AnimatedContainer(
       duration: const Duration(milliseconds: 300),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(26),
@@ -1467,6 +1501,22 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         ),
       ),
     );
+    if (!_lowScreen) return picture;
+    // The whole body has to be in sight at once, not scrolled to.
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: math.max(200, MediaQuery.sizeOf(context).height - 96),
+        ),
+        child: picture,
+      ),
+    );
+  }
+
+  /// A phone on its side.
+  bool get _lowScreen {
+    final size = MediaQuery.sizeOf(context);
+    return size.height < 500 && size.width > size.height;
   }
 
   Widget _setup(PrecheckRequirements requirements) {
@@ -1575,6 +1625,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                 reading?.guidance ??
                 (_cameraOn
                     ? 'Looking for you…'
+                    : isAndroidApp
+                    ? 'Allow the camera when your phone asks.'
                     : 'Allow the camera when your browser asks.'),
           ),
         const SizedBox(height: 16),
@@ -1646,67 +1698,75 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           const SizedBox(height: 16),
         ],
         if (counting) ...[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      PopOnChange(
-                        value: engine.counted,
-                        child: Text(
-                          '${done ? requirements.reps : engine.repsInSet}',
-                          key: const Key('rep-count'),
-                          style: const TextStyle(
-                            fontSize: 64,
-                            height: 1,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
-                            letterSpacing: -2,
-                            fontFeatures: [FontFeature.tabularFigures()],
+          // Side by side, or one under the other where that does not fit (a
+          // phone on its side).
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 12,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        PopOnChange(
+                          value: engine.counted,
+                          child: Text(
+                            '${done ? requirements.reps : engine.repsInSet}',
+                            key: const Key('rep-count'),
+                            style: const TextStyle(
+                              fontSize: 64,
+                              height: 1,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primary,
+                              letterSpacing: -2,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
-                      ),
-                      Text(
-                        '/${requirements.reps}',
-                        style: const TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textHint,
+                        Text(
+                          '/${requirements.reps}',
+                          style: const TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textHint,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'REPS',
-                    style: AppTheme.labelBold.copyWith(
-                      color: AppColors.textMuted,
+                      ],
                     ),
-                  ),
-                ],
-              ),
-              const Spacer(),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    'Set ${done ? requirements.sets : engine.currentSet} of ${requirements.sets}',
-                    key: const Key('set-progress'),
-                    style: text.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  _SetPills(
-                    sets: requirements.sets,
-                    current: done ? requirements.sets + 1 : engine.currentSet,
-                  ),
-                ],
-              ),
-            ],
+                    const SizedBox(height: 4),
+                    Text(
+                      'REPS',
+                      style: AppTheme.labelBold.copyWith(
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      'Set ${done ? requirements.sets : engine.currentSet} of ${requirements.sets}',
+                      key: const Key('set-progress'),
+                      style: text.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    _SetPills(
+                      sets: requirements.sets,
+                      current: done ? requirements.sets + 1 : engine.currentSet,
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 16),
           _RepDots(
