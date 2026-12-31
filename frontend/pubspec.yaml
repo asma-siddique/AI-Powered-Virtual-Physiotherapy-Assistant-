@@ -25,6 +25,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # The exercise guides: the 3D body (tool/guide_body/) and three.js.
+    - assets/guide/
   fonts:
     - family: Inter
       fonts:

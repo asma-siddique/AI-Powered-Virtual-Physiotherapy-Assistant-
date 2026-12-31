@@ -22,6 +22,8 @@ class MainActivity : FlutterActivity() {
             flutterEngine.platformViewsController.registry
                 .registerViewFactory(PoseCamera.VIEW_TYPE, it)
         }
+        flutterEngine.platformViewsController.registry
+            .registerViewFactory(GuideFigureFactory.VIEW_TYPE, GuideFigureFactory(messenger))
         coach = SpokenCoach(applicationContext, messenger)
         files = DeviceFiles(this, messenger)
         alerts = PhoneAlerts(this, messenger).also { it.opened(intent) }

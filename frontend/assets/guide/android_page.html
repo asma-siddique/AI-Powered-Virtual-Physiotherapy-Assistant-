@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- The page GuideFigureView.kt opens on Android, with only the figure in it. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Only files packed in the app may be loaded. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'">
+<style>
+html, body, #figure { margin: 0; height: 100%; overflow: hidden; background: #04070b }
+/* Nothing here scrolls, so every drag turns the figure. */
+canvas { touch-action: none !important }
+</style>
+</head>
+<body>
+<div id="figure"></div>
+<script>
+// GuideHost is the app's side, in GuideFigureView.kt.
+import('./figure.js')
+  .then(figure => figure.createFigure(document.getElementById('figure'), {
+    exercise: GuideHost.exercise(),
+    onReady: () => GuideHost.ready(),
+    onFailed: reason => GuideHost.failed(reason),
+  }))
+  .catch(error => GuideHost.failed(String(error)));
+</script>
+</body>
+</html>

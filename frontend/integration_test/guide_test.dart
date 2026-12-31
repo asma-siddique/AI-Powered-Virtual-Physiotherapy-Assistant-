@@ -1,0 +1,46 @@
+// The exercise guide's 3D figure on a real Android phone or emulator, drawn
+// by the phone's own web view:
+//
+//   flutter test integration_test/guide_test.dart
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:physioai/core/device/android_app.dart';
+import 'package:physioai/features/guide/guide_figure.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  /// Opens a figure and waits for what it says: "ready", or why not.
+  Future<String> open(WidgetTester tester, String exercise) async {
+    String? told;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GuideFigure(
+          exercise: exercise,
+          onReady: () => told ??= 'ready',
+          onFailed: (reason) => told ??= reason,
+        ),
+      ),
+    );
+    for (var i = 0; i < 300 && told == null; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    return told ?? 'no answer in a minute';
+  }
+
+  testWidgets('the figure is drawn, each time it is opened', (tester) async {
+    expect(isAndroidApp, isTrue);
+    for (var round = 0; round < 3; round++) {
+      final clock = Stopwatch()..start();
+      expect(await open(tester, 'push-ups'), 'ready');
+      debugPrint('Figure ready in ${clock.elapsedMilliseconds} ms');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+  });
+
+  testWidgets('what it cannot draw is reported', (tester) async {
+    expect(await open(tester, 'not-an-exercise'), contains('no guide for'));
+  });
+}

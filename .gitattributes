@@ -7,3 +7,7 @@
 ml/splits/*.json -text
 ml/model_records/*.json -text
 ml/evaluations/*.json -text
+
+# The exercise guides: three.js exactly as published, and the prepared body.
+frontend/assets/guide/three.min.js -text
+frontend/assets/guide/body.bin binary
