@@ -1,0 +1,113 @@
+name: Guide figure test (temporary)
+
+# Only for trying the exercise guide's 3D figure on Android while it is being
+# built: a small separate app that shows nothing but the figure. It installs
+# beside the real PhysioAI and leaves it alone. Remove this file before the
+# branch is merged.
+on:
+  push:
+    branches: [feat/exercise-guide]
+
+concurrency:
+  group: guide-figure-test
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Build the test app (APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.41.8"
+          channel: stable
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: guide-test-debug-key-1
+      - name: Give the test app its own name
+        run: |
+          sed -i 's/applicationId = "pk.edu.pu.fcit.physioai"/applicationId = "pk.edu.pu.fcit.physioai.guidetest"/' android/app/build.gradle.kts
+          sed -i 's/android:label="PhysioAI"/android:label="Guide test"/' android/app/src/main/AndroidManifest.xml
+          grep -q guidetest android/app/build.gradle.kts
+          grep -q "Guide test" android/app/src/main/AndroidManifest.xml
+      - run: flutter pub get
+      - run: flutter build apk --release --target-platform android-arm,android-arm64 -t tool/guide_test_screen.dart
+      - run: mv build/app/outputs/flutter-apk/app-release.apk GuideTest.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Guide-test-android
+          path: frontend/GuideTest.apk
+          if-no-files-found: error
+
+  emulator:
+    name: Try it on an emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.41.8"
+          channel: stable
+          cache: true
+      - name: Let the emulator use the machine's hardware
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build
+        working-directory: frontend
+        run: |
+          flutter pub get
+          flutter build apk --debug --target-platform android-x64 -t tool/guide_test_screen.dart
+          cp build/app/outputs/flutter-apk/app-debug.apk guide-screen.apk
+      - name: The figure in the phone's web view
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
+            -no-boot-anim
+          working-directory: frontend
+          script: |
+            adb install -r guide-screen.apk
+            adb logcat -c
+            adb shell am start -n pk.edu.pu.fcit.physioai/.MainActivity
+            sleep 45
+            adb exec-out screencap -p > screen-1.png
+            adb shell input swipe 300 1000 800 1000 400
+            sleep 3
+            adb exec-out screencap -p > screen-2.png
+            adb logcat -d > device.log
+            flutter test integration_test/guide_test.dart
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guide-emulator
+          path: |
+            frontend/screen-*.png
+            frontend/device.log
+          if-no-files-found: ignore
