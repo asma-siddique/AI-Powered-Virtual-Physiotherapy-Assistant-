@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/hologram/holo_figure.dart';
 import '../exercises/exercise_models.dart';
+import '../guide/guide_text.dart';
 import '../shell/page_widgets.dart';
 import 'patient_home_page.dart' show DifficultyPill;
 import 'patient_repository.dart';
@@ -235,15 +236,29 @@ class PlanItemCard extends StatelessWidget {
         const SizedBox(height: 12),
         Text(exercise.instructions, style: text.bodyLarge),
         const SizedBox(height: 14),
-        // An exercise the clinic has switched off cannot be scored,
-        // so it cannot be started until the plan is updated.
-        FilledButton.icon(
-          key: Key('start-item-${item.id}'),
-          onPressed: exercise.isActive
-              ? () => context.go('/patient/session/${item.id}')
-              : null,
-          icon: const Icon(Icons.videocam_outlined, size: 18),
-          label: const Text('Start'),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            // An exercise the clinic has switched off cannot be scored,
+            // so it cannot be started until the plan is updated.
+            FilledButton.icon(
+              key: Key('start-item-${item.id}'),
+              onPressed: exercise.isActive
+                  ? () => context.go('/patient/session/${item.id}')
+                  : null,
+              icon: const Icon(Icons.videocam_outlined, size: 18),
+              label: const Text('Start'),
+            ),
+            // Only where there is a guide to open.
+            if (guideExercises.contains(exercise.slug))
+              OutlinedButton.icon(
+                key: Key('guide-item-${item.id}'),
+                onPressed: () => context.go('/patient/guide/${exercise.slug}'),
+                icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
+                label: const Text('How to do it'),
+              ),
+          ],
         ),
         const SizedBox(height: 12),
         Text(

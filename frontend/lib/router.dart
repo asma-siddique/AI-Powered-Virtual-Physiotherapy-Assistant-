@@ -23,6 +23,8 @@ import 'features/auth/ui/sign_in_screen.dart';
 import 'features/auth/ui/welcome_screen.dart';
 import 'features/consent/advisory_screen.dart';
 import 'features/consent/help_page.dart';
+import 'features/guide/guide_screen.dart';
+import 'features/guide/guide_text.dart';
 import 'features/patient/exercise_plan_page.dart';
 import 'features/patient/patient_home_page.dart';
 import 'features/physio/flagged_sessions_page.dart';
@@ -172,6 +174,25 @@ final routerProvider = Provider<GoRouter>((ref) {
         // The first-session tips come before the camera check (SCRUM-175).
         builder: (context, state) =>
             SessionEntry(itemId: state.pathParameters['itemId']!),
+      ),
+      // An exercise's guide, opened from the plan without a session.
+      GoRoute(
+        path: '/patient/guide/:exercise',
+        redirect: (context, state) =>
+            guideExercises.contains(state.pathParameters['exercise'])
+            ? null
+            : '/patient/plan',
+        builder: (context, state) {
+          void toPlan() => context.go('/patient/plan');
+          return GuideScreen(
+            exercise: state.pathParameters['exercise']!,
+            onLeave: toPlan,
+            leaveLabel: 'Close',
+            onDone: toPlan,
+            doneLabel: 'Back to my plan',
+            onBack: toPlan,
+          );
+        },
       ),
       area(UserRole.patient, [
         page('/patient', const PatientHomePage()),
