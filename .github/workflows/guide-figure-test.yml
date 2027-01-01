@@ -80,6 +80,9 @@ jobs:
           flutter pub get
           flutter build apk --debug --target-platform android-x64 -t tool/guide_test_screen.dart
           cp build/app/outputs/flutter-apk/app-debug.apk guide-screen.apk
+      # On a new emulator Google Play services restart themselves after a minute
+      # or two, and Android closes every app that is using their fonts. They are
+      # switched off before the test, which needs nothing from them.
       - name: The figure in the phone's web view
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -103,6 +106,7 @@ jobs:
             adb exec-out screencap -p > screen-2.png
             adb logcat -d > device.log
             adb logcat -G 16M
+            adb shell pm disable-user --user 0 com.google.android.gms
             adb logcat -c
             flutter test -r expanded integration_test/guide_test.dart > test.log 2>&1 || touch test-failed
             adb logcat -d > test-device.log
