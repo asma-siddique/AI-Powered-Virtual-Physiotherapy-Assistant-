@@ -555,4 +555,6 @@ def test_the_shipped_exercises_say_which_way_to_face():
     assert "facing the camera" in instructions["arm-abduction"]
     assert instructions["leg-lunge"].startswith("Stand side-on to the camera.")
     assert instructions["push-ups"].startswith("Set up side-on to the camera.")
+    # The same as the exercise guide says (frontend/assets/guide/push-ups.json).
+    assert "hands a little wider than your shoulders" in instructions["push-ups"]
     assert instructions["squats"].startswith("Face the camera.")
