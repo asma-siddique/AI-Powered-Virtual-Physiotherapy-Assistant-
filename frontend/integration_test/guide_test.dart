@@ -60,6 +60,16 @@ void main() {
     }
   });
 
+  testWidgets('squats are drawn too', (tester) async {
+    expect(await open(tester, 'squats'), 'ready');
+    rounds.clear();
+    await show(tester, 'squats', 'knees-inward');
+    for (var i = 0; i < 150 && !rounds.contains('knees-inward'); i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(rounds, contains('knees-inward'));
+  });
+
   testWidgets('what it cannot draw is reported', (tester) async {
     expect(await open(tester, 'not-an-exercise'), contains('no guide for'));
   });

@@ -82,7 +82,7 @@ export function pushUps(rig) {
     };
   }
 
-  // Two marks drawn with the figure. A dashed line from the ankles through
+  // Marks drawn with the figure. A dashed line from the ankles through
   // the shoulders: the straight line the body should make.
   const bodyLine = p => {
     const ankles = mix(p.ankleR, p.ankleL, 0.5), along = sub(p.neck, ankles);

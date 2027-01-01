@@ -47,7 +47,7 @@ it), unchanged from https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.j
 `assets/guide/figure.js` draws the body on the web and on Android, where
 `GuideFigureView.kt` opens it inside `android_page.html`. `rig.js` holds the
 helpers that put bones in place, and each exercise's movement has its own file
-(`push_ups.js`).
+(`push_ups.js`, `squats.js`).
 
 To see the figure by itself, from `frontend/`:
 

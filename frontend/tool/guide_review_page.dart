@@ -14,7 +14,6 @@ import 'package:physioai/features/guide/guide_text.dart';
 /// an exercise joins those once its figure can show the movement.
 const writtenGuides = [
   ...guideExercises,
-  'squats',
   'leg-lunge',
   'arm-abduction',
   'leg-abduction',

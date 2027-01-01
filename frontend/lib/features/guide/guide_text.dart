@@ -4,7 +4,7 @@
 library;
 
 /// The exercises that have a guide, by their fixed short names.
-const guideExercises = ['push-ups'];
+const guideExercises = ['push-ups', 'squats'];
 
 /// Shown with every guide until a physiotherapist has approved its words.
 const awaitingApprovalNotice =

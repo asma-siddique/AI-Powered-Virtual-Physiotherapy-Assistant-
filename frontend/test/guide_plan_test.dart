@@ -11,7 +11,6 @@ import 'package:physioai/features/guide/guide_screen.dart';
 import 'auth_flow_test.dart';
 import 'notifications_test.dart' show patient;
 import 'plan_update_alert_test.dart' show item, planOf;
-import 'plans_test.dart' show squats;
 
 ExerciseBrief pushUps({bool isActive = true}) => ExerciseBrief(
   id: 'ex-push-ups',
@@ -23,6 +22,18 @@ ExerciseBrief pushUps({bool isActive = true}) => ExerciseBrief(
   targetJoints: const ['shoulder', 'elbow'],
   instructions: 'Lower your chest, then push back up.',
   isActive: isActive,
+);
+
+/// An exercise nobody has made a guide for.
+const heelRaises = ExerciseBrief(
+  id: 'ex-heel-raises',
+  slug: 'heel-raises',
+  name: 'Heel Raises',
+  domain: 'Ankle rehabilitation',
+  bodyArea: 'ankle',
+  primaryTargets: 'Calves',
+  targetJoints: ['ankle'],
+  instructions: 'Rise onto your toes, then lower your heels slowly.',
 );
 
 const button = Key('guide-item-item-0');
@@ -44,7 +55,7 @@ void main() {
       tester,
       auth: FakeAuthRepository(saved: patient()),
       patient: FakePatientRepository()
-        ..plan = planOf([item(0, exercise ?? pushUps()), item(1, squats)]),
+        ..plan = planOf([item(0, exercise ?? pushUps()), item(1, heelRaises)]),
       size: size,
     );
     go(tester, '/patient/plan');
@@ -73,6 +84,25 @@ void main() {
     await tapKey(tester, 'guide-leave');
     expect(find.byType(GuideScreen), findsNothing);
     expect(find.byKey(button), findsOneWidget);
+  });
+
+  testWidgets('squats have their own guide', (tester) async {
+    await openPlan(
+      tester,
+      exercise: const ExerciseBrief(
+        id: 'ex-squats',
+        slug: 'squats',
+        name: 'Squats',
+        domain: 'Whole body',
+        bodyArea: 'whole_body',
+        primaryTargets: 'Quadriceps, glutes',
+        targetJoints: ['hip', 'knee'],
+        instructions: 'Bend your knees, then stand.',
+      ),
+    );
+    await tapKey(tester, 'guide-item-item-0');
+    expect(find.byType(GuideScreen), findsOneWidget);
+    expect(find.textContaining('feet shoulder-width apart'), findsOneWidget);
   });
 
   testWidgets('the end of the guide leads back to the plan', (tester) async {

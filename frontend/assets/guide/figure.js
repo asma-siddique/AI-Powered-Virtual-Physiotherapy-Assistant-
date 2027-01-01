@@ -6,7 +6,10 @@
 import './three.min.js';
 
 const THREE = globalThis.THREE;
-const EXERCISES = { 'push-ups': async () => (await import('./push_ups.js')).pushUps };
+const EXERCISES = {
+  'push-ups': async () => (await import('./push_ups.js')).pushUps,
+  'squats': async () => (await import('./squats.js')).squats,
+};
 const BACKGROUND = 0x04070b;
 const RIGHT = '#5fe0b0', WRONG = '#ff7a6e', PLAIN = '#5fd0ff';
 
@@ -56,7 +59,7 @@ function materials(body, shared) {
       gl_Position = projectionMatrix * viewMatrix * p;
     }`;
   const head = `
-    varying vec3 n; varying vec3 eye; varying vec3 at; varying vec4 info; varying float glow; varying float pain; uniform vec4 sore;
+    varying vec3 n; varying vec3 eye; varying vec3 at; varying vec4 info; varying float glow; varying float pain; uniform vec4 sore[2];
     float rim(float power) { return pow(max(0., 1. - abs(dot(normalize(n), normalize(eye)))), power); }`;
   const paint = (fragment, { hasMuscles = false, grow = 0, ...extra } = {}) => new THREE.ShaderMaterial({
     uniforms: shared, vertexShader: vertex(hasMuscles, grow), fragmentShader: head + fragment, transparent: true, ...extra,
@@ -87,7 +90,8 @@ function materials(body, shared) {
     nearest: paint('void main() { gl_FragColor = vec4(0.); }', { colorWrite: false }),
     // Red shines through where it hurts.
     skin: paint(`void main() {
-      float r = rim(2.1), s = sore.w * exp(-dot(at - sore.xyz, at - sore.xyz) / .010);
+      float r = rim(2.1), s = 0.;
+      for (int i = 0; i < 2; i++) s = max(s, sore[i].w * exp(-dot(at - sore[i].xyz, at - sore[i].xyz) / .010));
       vec3 glass = vec3(.03, .075, .11) + vec3(.42, .74, .90) * r * .85 + vec3(.5, .8, 1.) * rim(7.) * .35;
       gl_FragColor = vec4(mix(glass, glass * .5 + vec3(.95, .13, .08) * (.35 + .65 * r), s * .9), 1.);
     }`, { ...light, depthFunc: THREE.LessEqualDepth }),
@@ -106,7 +110,7 @@ function floorLight(at) {
   return floor;
 }
 
-// The dashed line and the dotted arc a scene may ask for.
+// The dashed lines and the dotted arc a scene may ask for.
 function marks() {
   const colour = () => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthTest: false });
   const several = (count, shape, paint) => Array.from({ length: count }, () => {
@@ -120,18 +124,23 @@ function marks() {
   const up = new THREE.Vector3(0, 1, 0), start = new THREE.Vector3(), end = new THREE.Vector3(), along = new THREE.Vector3();
   return {
     meshes: [...dashes, ...dots],
+    // line: one line, as its two ends, or a list of them.
     show(line, arc, isWrong) {
       paint.color.set(isWrong ? WRONG : RIGHT);
-      if (line) {
-        start.set(...line[0]);
-        end.set(...line[1]);
+      const lines = !line ? [] : Array.isArray(line[0][0]) ? line : [line], each = Math.floor(dashes.length / (lines.length || 1));
+      for (const mesh of dashes) mesh.visible = false;
+      lines.forEach(([from, to], n) => {
+        start.set(...from);
+        end.set(...to);
         along.subVectors(end, start).normalize();
-      }
-      dashes.forEach((mesh, i) => {
-        mesh.visible = !!line;
-        if (!line) return;
-        mesh.position.lerpVectors(start, end, i / (dashes.length - 1));
-        mesh.quaternion.setFromUnitVectors(up, along);
+        // Not so close together that a short line looks unbroken.
+        const count = Math.min(each, 1 + Math.round(start.distanceTo(end) / 0.06));
+        for (let i = 0; i < count; i++) {
+          const mesh = dashes[n * each + i];
+          mesh.visible = true;
+          mesh.position.lerpVectors(start, end, i / (count - 1));
+          mesh.quaternion.setFromUnitVectors(up, along);
+        }
       });
       dots.forEach((mesh, i) => {
         mesh.visible = !!arc;
@@ -279,7 +288,7 @@ export function createFigure(host, { exercise, scene: first, onReady = () => {},
       bones: { value: body.bones.map(() => new THREE.Matrix4()) },
       working: { value: new Float32Array(body.muscles.length) },
       hurting: { value: new Float32Array(body.muscles.length) },
-      sore: { value: new THREE.Vector4() },
+      sore: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     };
     paints = materials(body, shared);
     floor = floorLight(movement.floor);
@@ -328,8 +337,8 @@ export function createFigure(host, { exercise, scene: first, onReady = () => {},
       for (const [list, goal] of [[shared.working.value, now.working?.(t) ?? {}], [shared.hurting.value, hurting]]) {
         body.muscles.forEach((name, i) => (list[i] += ((goal[name] ?? 0) - list[i]) * towards(7)));
       }
-      if (now.sore) shared.sore.value.set(...points[now.sore], Math.max(...Object.values(hurting)));
-      else shared.sore.value.w = 0;
+      const sore = [now.sore ?? []].flat(); // where it hurts, at most two places
+      shared.sore.value.forEach((spot, i) => (sore[i] ? spot.set(...points[sore[i]], now.wrong(t)) : (spot.w = 0)));
       drawn.show(now.line?.(points), !now.arcWhen || now.arcWhen(t) ? now.arc?.(points) : null, isWrong);
 
       const { turn, up, width, height, at } = now.camera, goal = [turn, up, width, height, ...at];

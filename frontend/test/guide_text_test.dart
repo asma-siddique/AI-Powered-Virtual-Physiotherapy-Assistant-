@@ -85,8 +85,8 @@ void main() {
   });
 
   test('a guide without a figure is not offered to patients', () {
-    // The other four join when their movements are built, one at a time.
-    expect(guideExercises, ['push-ups']);
+    // The others join when their movements are built, one at a time.
+    expect(guideExercises, ['push-ups', 'squats']);
     expect(writtenGuides.toSet(), hasLength(writtenGuides.length));
   });
 

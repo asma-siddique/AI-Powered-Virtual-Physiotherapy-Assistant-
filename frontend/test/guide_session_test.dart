@@ -13,8 +13,8 @@ import 'package:physioai/features/session/precheck.dart';
 import 'package:physioai/features/session/session_tips.dart';
 
 import 'auth_flow_test.dart';
-import 'guide_plan_test.dart' show pushUps;
-import 'plans_test.dart' show plan, squats;
+import 'guide_plan_test.dart' show heelRaises, pushUps;
+import 'plans_test.dart' show plan;
 import 'session_test.dart' hide main;
 import 'session_tips_test.dart' show atCameraCheck;
 
@@ -33,11 +33,11 @@ void main() {
     addTearDown(() => GuideFigure.figureBuilder = GuideFigure.platformFigure);
   });
 
-  /// Push-ups first in the plan, then squats, which have no guide yet.
+  /// Push-ups first in the plan, then an exercise without a guide.
   FakePatientRepository patient() => FakePatientRepository()
-    ..plan = plan('Arm plan', [pushUps(), squats])
+    ..plan = plan('Arm plan', [pushUps(), heelRaises])
     ..requirements['item-0'] = requirementsFor(pushUps())
-    ..requirements['item-1'] = requirementsFor(squats);
+    ..requirements['item-1'] = requirementsFor(heelRaises);
 
   Future<FakeCamera> start(
     WidgetTester tester, {

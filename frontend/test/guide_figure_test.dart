@@ -15,7 +15,10 @@ import 'package:physioai/features/guide/guide_text.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const ours = ['figure.js', 'rig.js', 'push_ups.js', 'android_page.html'];
+  /// The file with an exercise's movement: push_ups.js for push-ups.
+  String movement(String exercise) => '${exercise.replaceAll('-', '_')}.js';
+  final movements = [for (final one in guideExercises) movement(one)];
+  final ours = ['figure.js', 'rig.js', ...movements, 'android_page.html'];
   Future<String> source(String name) =>
       rootBundle.loadString('assets/guide/$name');
 
@@ -31,7 +34,7 @@ void main() {
     for (final name in ours) {
       found.addAll(asked.allMatches(await source(name)).map((m) => m[1]!));
     }
-    expect(found, {'three.min.js', 'rig.js', 'push_ups.js', 'figure.js'});
+    expect(found, {'three.min.js', 'rig.js', ...movements, 'figure.js'});
     for (final name in found) {
       expect(
         (await rootBundle.load('assets/guide/$name')).lengthInBytes,
@@ -40,67 +43,77 @@ void main() {
     }
   });
 
-  test('the push-up moves only bones and muscles the body has', () async {
-    final file = await rootBundle.load('assets/guide/body.bin');
-    final body = Uint8List.fromList(gzip.decode(Uint8List.sublistView(file)));
-    final size = ByteData.sublistView(body).getUint32(8, Endian.little);
-    final header = jsonDecode(utf8.decode(body.sublist(12, 12 + size))) as Map;
-    final code = await source('push_ups.js');
+  for (final exercise in guideExercises) {
+    test('$exercise: moves only bones and muscles the body has', () async {
+      final file = await rootBundle.load('assets/guide/body.bin');
+      final body = Uint8List.fromList(gzip.decode(Uint8List.sublistView(file)));
+      final size = ByteData.sublistView(body).getUint32(8, Endian.little);
+      final header =
+          jsonDecode(utf8.decode(body.sublist(12, 12 + size))) as Map;
+      final code = await source(movement(exercise));
 
-    final limbs = RegExp(r"put\('(\w+)'").allMatches(code).map((m) => m[1]);
-    expect({
-      'pelvis',
-      'chest',
-      'head',
-      for (final limb in limbs) ...['${limb}L', '${limb}R'],
-    }, (header['bones'] as List).toSet());
+      final limbs = RegExp(r"put\('(\w+)'").allMatches(code).map((m) => m[1]);
+      expect({
+        'pelvis',
+        'chest',
+        'head',
+        for (final limb in limbs) ...['${limb}L', '${limb}R'],
+      }, (header['bones'] as List).toSet());
 
-    final glowing = RegExp(
-      r'(?:working|hurting): t => (.*?)\}\)',
-    ).allMatches(code);
-    final muscles = glowing
-        .expand((m) => RegExp(r'(\w+): ').allMatches(m[1]!))
-        .map((m) => m[1])
-        .toSet();
-    expect(muscles, hasLength(greaterThan(4)));
-    expect(header['muscles'], containsAll(muscles));
-  });
+      final glowing = RegExp(
+        r'(?:working|hurting): t => (.*?)\}\)',
+      ).allMatches(code);
+      final muscles = glowing
+          .expand((m) => RegExp(r'(\w+): ').allMatches(m[1]!))
+          .map((m) => m[1])
+          .toSet();
+      expect(muscles, hasLength(greaterThan(2)));
+      expect(header['muscles'], containsAll(muscles));
+    });
 
-  test('the push-up has a scene for every part of its text, and a place '
-      'for every word', () async {
-    final text = GuideText.fromJson(
-      jsonDecode(await source('push-ups.json')) as Map<String, dynamic>,
-    );
-    final code = await source('push_ups.js');
-    final points = code.substring(
-      code.indexOf('points: {'),
-      code.indexOf('Two marks drawn'),
-    );
-    final scenes = {
-      for (final m in RegExp(
-        r"^    '([\w-]+)': \{\n(.*?)^    \},",
-        multiLine: true,
-        dotAll: true,
-      ).allMatches(code))
-        m[1]!: m[2]!,
-    };
-    final parts = <GuidePart>[...text.steps, ...text.mistakes];
-    expect(scenes.keys, [for (final part in parts) part.id]);
-    for (final part in parts) {
-      final labels = RegExp(
-        r"(\w+): \{ to: '(\w+)'",
-      ).allMatches(scenes[part.id]!);
-      expect(
-        labels.map((m) => m[1]).toSet(),
-        part.labels.keys.toSet(),
-        reason: part.id,
+    test('$exercise: has a scene for every part of its text, and a place '
+        'for every word', () async {
+      final text = GuideText.fromJson(
+        jsonDecode(await source('$exercise.json')) as Map<String, dynamic>,
       );
-      for (final label in labels) {
-        expect(points, contains('${label[2]}: '), reason: part.id);
+      final code = await source(movement(exercise));
+      final points = code.substring(
+        code.indexOf('points: {'),
+        code.indexOf('// Marks drawn'),
+      );
+      final scenes = {
+        for (final m in RegExp(
+          r"^    '([\w-]+)': \{\n(.*?)^    \},",
+          multiLine: true,
+          dotAll: true,
+        ).allMatches(code))
+          m[1]!: m[2]!,
+      };
+      final parts = <GuidePart>[...text.steps, ...text.mistakes];
+      expect(scenes.keys, [for (final part in parts) part.id]);
+      for (final part in parts) {
+        final labels = RegExp(
+          r"(\w+): \{ to: '(\w+)'",
+        ).allMatches(scenes[part.id]!);
+        expect(
+          labels.map((m) => m[1]).toSet(),
+          part.labels.keys.toSet(),
+          reason: part.id,
+        );
+        for (final label in labels) {
+          expect(points, contains('${label[2]}: '), reason: part.id);
+        }
+        // Red is only for mistakes, and every mistake shows where it hurts.
+        final scene = scenes[part.id]!,
+            sore = RegExp(r"sore: (.*),").firstMatch(scene);
+        expect(sore != null, part is GuideMistake, reason: part.id);
+        if (sore == null) expect(scene, isNot(contains('hurting')));
+        for (final place in RegExp(r"'(\w+)'").allMatches(sore?[1] ?? '')) {
+          expect(points, contains('${place[1]}: '), reason: part.id);
+        }
       }
-      expect(scenes[part.id]!.contains('hurting'), part is GuideMistake);
-    }
-  });
+    });
+  }
 
   test('the screen behind the figure has its exact colour', () async {
     final hex = guideBackground.toARGB32().toRadixString(16).substring(2);

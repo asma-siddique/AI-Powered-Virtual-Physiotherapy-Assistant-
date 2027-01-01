@@ -9,6 +9,8 @@ import 'package:physioai/features/guide/guide_figure.dart';
 import 'package:physioai/features/guide/guide_screen.dart';
 import 'package:physioai/features/guide/guide_text.dart';
 
+import '../tool/guide_review_page.dart' show readText, writtenGuides;
+
 /// What was said, with "stop" where the voice was cut off.
 class _Voice implements VoiceCoach {
   _Voice({this.supported = true});
@@ -322,6 +324,7 @@ void main() {
     expect(left, ['skipped']);
   });
 
+  // The words of every guide, so that none is too long for a small screen.
   for (final (name, size, textSize) in [
     ('a small phone', const Size(320, 568), 1.0),
     ('a phone with large text', const Size(360, 740), 2.0),
@@ -329,15 +332,29 @@ void main() {
     ('a phone on its side with large text', const Size(740, 360), 1.5),
     ('a computer', const Size(1280, 800), 1.0),
   ]) {
-    for (final drawn in [true, false]) {
-      testWidgets('fits $name${drawn ? '' : ', words only'}', (tester) async {
+    for (final (exercise, drawn) in [
+      for (final exercise in writtenGuides) ...[
+        (exercise, true),
+        (exercise, false),
+      ],
+    ]) {
+      final words = drawn ? '' : ', words only';
+      testWidgets('$exercise: fits $name$words', (tester) async {
         // Anything that does not fit fails the test by itself.
-        await open(tester, size: size, textSize: textSize, ready: drawn);
+        final shown = readText(exercise);
+        await open(
+          tester,
+          size: size,
+          textSize: textSize,
+          ready: drawn,
+          shown: shown,
+        );
         if (!drawn) {
           figure.onFailed('no WebGL');
           await tester.pump();
         }
-        for (var i = 0; i < 6; i++) {
+        final parts = shown.steps.length + shown.mistakes.length;
+        for (var i = 0; i < parts; i++) {
           expect(find.byKey(const Key('guide-next')).hitTestable(), findsOne);
           await tap(tester, 'guide-next');
         }
