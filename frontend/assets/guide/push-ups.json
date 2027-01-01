@@ -1,0 +1,64 @@
+{
+  "exercise": "push-ups",
+  "title": "Push-ups",
+  "approval": { "status": "awaiting" },
+  "steps": [
+    {
+      "id": "position",
+      "title": "Get into position",
+      "text": "Start on your hands and knees. Place your hands a little wider than your shoulders. Step your feet back, one at a time.",
+      "view": "Front view",
+      "labels": { "hands": "Hands wider than shoulders" }
+    },
+    {
+      "id": "line",
+      "title": "Make one straight line",
+      "text": "Tighten your tummy and squeeze your buttocks. Your head, hips and heels should make one straight line.",
+      "feel": "tummy and buttocks",
+      "view": "Side view",
+      "labels": { "tummy": "Tummy tight", "buttocks": "Squeeze buttocks" }
+    },
+    {
+      "id": "lower",
+      "title": "Lower your chest",
+      "text": "Breathe in and bend your elbows slowly. Keep them halfway: not touching your sides, and not pointing straight out.",
+      "feel": "chest and back of the arms",
+      "view": "From above",
+      "labels": { "elbow": "Elbows halfway, about 40°" }
+    },
+    {
+      "id": "push",
+      "title": "Push back up",
+      "text": "Breathe out and press the floor away until your arms are straight. Your whole body rises together.",
+      "feel": "chest, shoulders and back of the arms",
+      "view": "Low front",
+      "labels": { "chest": "Chest", "backOfArm": "Back of arm" }
+    }
+  ],
+  "mistakes": [
+    {
+      "id": "hips-dropping",
+      "title": "Hips dropping",
+      "text": "If your hips sink, your lower back takes extra load.",
+      "fix": "Tighten your tummy and buttocks, and lift your hips into line.",
+      "view": "Side view",
+      "labels": { "wrong": "Lower back overloaded", "right": "One straight line" }
+    },
+    {
+      "id": "elbows-wide",
+      "title": "Elbows out wide",
+      "text": "Elbows pointing straight out put extra load on the front of your shoulders.",
+      "fix": "Bring your elbows halfway in towards your body.",
+      "view": "From above",
+      "labels": { "wrong": "Too wide", "right": "Halfway, about 40°" }
+    }
+  ],
+  "finish": {
+    "title": "You are ready",
+    "text": "Stop if you feel sharp pain or dizziness."
+  },
+  "questions": [
+    "Where should the hands go? This guide says a little wider than the shoulders. The app's own push-up instructions say under the shoulders. Both should say the same.",
+    "Should there be a third mistake, not going low enough? The app already checks for it during a session, and says: \"Lower your chest a little further if it is comfortable.\""
+  ]
+}
