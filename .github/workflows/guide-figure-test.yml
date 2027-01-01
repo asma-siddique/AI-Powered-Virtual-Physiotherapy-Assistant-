@@ -102,7 +102,14 @@ jobs:
             sleep 3
             adb exec-out screencap -p > screen-2.png
             adb logcat -d > device.log
-            flutter test integration_test/guide_test.dart
+            adb logcat -G 16M
+            adb logcat -c
+            flutter test -r expanded integration_test/guide_test.dart > test.log 2>&1 || touch test-failed
+            adb logcat -d > test-device.log
+            adb logcat -b crash -d > test-crash.log
+            cat test.log
+            tail -n 120 test-crash.log
+            test ! -f test-failed
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -110,4 +117,7 @@ jobs:
           path: |
             frontend/screen-*.png
             frontend/device.log
+            frontend/test.log
+            frontend/test-device.log
+            frontend/test-crash.log
           if-no-files-found: ignore
