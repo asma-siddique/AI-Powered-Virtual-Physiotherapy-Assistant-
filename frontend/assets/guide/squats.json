@@ -1,0 +1,61 @@
+{
+  "exercise": "squats",
+  "title": "Squats",
+  "approval": { "status": "awaiting" },
+  "steps": [
+    {
+      "id": "position",
+      "title": "Get into position",
+      "text": "Stand tall with your feet shoulder-width apart. Turn your toes out a little. Hold your arms in front for balance.",
+      "view": "Front view",
+      "labels": { "feet": "Feet shoulder-width apart" }
+    },
+    {
+      "id": "sit-back",
+      "title": "Sit back",
+      "text": "Breathe in. Push your hips back and bend your knees, as if sitting on a chair. Keep your chest up and your heels down.",
+      "feel": "front of the thighs and buttocks",
+      "view": "Side view",
+      "labels": { "chest": "Chest up", "heel": "Heels down" }
+    },
+    {
+      "id": "knees",
+      "title": "Keep your knees in line",
+      "text": "Your knees point the same way as your toes. Go only as low as is comfortable, at most until your thighs are level.",
+      "feel": "front of the thighs and buttocks",
+      "view": "Front view",
+      "labels": { "knee": "Knees in line with toes" }
+    },
+    {
+      "id": "stand",
+      "title": "Stand back up",
+      "text": "Breathe out and push through your whole foot. Stand up slowly until you are tall again.",
+      "feel": "buttocks and front of the thighs",
+      "view": "Side view",
+      "labels": { "buttocks": "Buttocks", "thigh": "Front of thigh" }
+    }
+  ],
+  "mistakes": [
+    {
+      "id": "knees-inward",
+      "title": "Knees falling inward",
+      "text": "Knees that move towards each other put extra load on the knee joints.",
+      "fix": "Keep your knees in line with your toes. Do not go as low if they still move in.",
+      "view": "Front view",
+      "labels": { "wrong": "Knees moving inward", "right": "In line with toes" }
+    },
+    {
+      "id": "chest-dropping",
+      "title": "Chest dropping forward",
+      "text": "If your chest drops and your back rounds, your lower back takes extra load.",
+      "fix": "Lift your chest and keep your back straight.",
+      "view": "Side view",
+      "labels": { "wrong": "Chest dropped", "right": "Chest up, back straight" }
+    }
+  ],
+  "finish": {
+    "title": "You are ready",
+    "text": "Stop if you feel sharp pain or dizziness."
+  },
+  "questions": []
+}

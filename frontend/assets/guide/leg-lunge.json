@@ -1,0 +1,68 @@
+{
+  "exercise": "leg-lunge",
+  "title": "Leg Lunge",
+  "approval": { "status": "awaiting" },
+  "steps": [
+    {
+      "id": "position",
+      "title": "Get into position",
+      "text": "Stand tall with your feet hip-width apart. Look straight ahead. Stand near a wall if you need help to balance.",
+      "view": "Front view",
+      "labels": { "feet": "Feet hip-width apart" }
+    },
+    {
+      "id": "step",
+      "title": "Take a step forward",
+      "text": "Take one big step forward and put your whole foot down. Your back heel lifts off the floor.",
+      "view": "Side view",
+      "labels": { "frontFoot": "Whole foot down", "backHeel": "Back heel lifts" }
+    },
+    {
+      "id": "lower",
+      "title": "Lower straight down",
+      "text": "Breathe in and bend both knees as far as is comfortable. Stop at a right angle. Keep your chest up and your front knee over your ankle.",
+      "feel": "front of the thigh and buttock of the front leg",
+      "view": "Side view",
+      "labels": { "knee": "Knee over ankle", "chest": "Chest up" }
+    },
+    {
+      "id": "push",
+      "title": "Push back up",
+      "text": "Breathe out and push through your front foot. Step back until you are standing tall again.",
+      "feel": "front of the thigh and buttock of the front leg",
+      "view": "Low front",
+      "labels": { "thigh": "Front of thigh", "buttock": "Buttock" }
+    }
+  ],
+  "mistakes": [
+    {
+      "id": "knee-forward",
+      "title": "Knee too far forward",
+      "text": "If your front knee moves past your toes, your knee takes extra load.",
+      "fix": "Take a bigger step and lower straight down, with your knee over your ankle.",
+      "view": "Side view",
+      "labels": { "wrong": "Knee past toes", "right": "Knee over ankle" }
+    },
+    {
+      "id": "knee-inward",
+      "title": "Knee falling inward",
+      "text": "A front knee that moves inward puts extra load on the knee joint.",
+      "fix": "Keep your front knee in line with your toes.",
+      "view": "Front view",
+      "labels": { "wrong": "Knee moving inward", "right": "In line with toes" }
+    },
+    {
+      "id": "leaning-forward",
+      "title": "Leaning forward",
+      "text": "If your chest drops forward, your lower back takes extra load.",
+      "fix": "Keep your chest up and your back straight.",
+      "view": "Side view",
+      "labels": { "wrong": "Chest dropped", "right": "Chest up" }
+    }
+  ],
+  "finish": {
+    "title": "You are ready",
+    "text": "Do the same number with each leg, unless your physiotherapist says otherwise. Stop if you feel sharp pain or dizziness, or if you lose your balance."
+  },
+  "questions": []
+}

@@ -1,0 +1,69 @@
+{
+  "exercise": "arm-abduction",
+  "title": "Arm Abduction",
+  "approval": { "status": "awaiting" },
+  "steps": [
+    {
+      "id": "position",
+      "title": "Get into position",
+      "text": "Stand tall with your arms by your sides, palms facing forward. Relax your shoulders. Work one arm at a time.",
+      "view": "Front view",
+      "labels": { "shoulder": "Shoulders relaxed", "hand": "Palm forward" }
+    },
+    {
+      "id": "raise",
+      "title": "Raise your arm sideways",
+      "text": "Breathe out and lift your arm slowly out to the side, thumb leading. Keep your elbow straight and your body upright.",
+      "feel": "top and side of the shoulder",
+      "view": "Front view",
+      "labels": { "elbow": "Elbow straight", "hand": "Thumb leads" }
+    },
+    {
+      "id": "level",
+      "title": "Stop at shoulder height",
+      "text": "Stop when your arm is level with your shoulder. Stop lower if going higher hurts.",
+      "feel": "top and side of the shoulder",
+      "view": "From behind",
+      "labels": { "hand": "Level with shoulder" }
+    },
+    {
+      "id": "lower",
+      "title": "Lower it slowly",
+      "text": "Breathe in and bring your arm down slowly. Do not let it drop.",
+      "feel": "side of the shoulder",
+      "view": "Front view",
+      "labels": { "hand": "Slowly down" }
+    }
+  ],
+  "mistakes": [
+    {
+      "id": "leaning-away",
+      "title": "Leaning away",
+      "text": "If your body leans, it does the work and your shoulder does less.",
+      "fix": "Keep your body upright. Lift your arm only as high as you can without leaning.",
+      "view": "Front view",
+      "labels": { "wrong": "Body leaning", "right": "Body upright" }
+    },
+    {
+      "id": "elbow-bent",
+      "title": "Elbow bending",
+      "text": "A bent elbow makes the lift easier, so your shoulder works less.",
+      "fix": "Keep your elbow straight as you raise your arm.",
+      "view": "Front view",
+      "labels": { "wrong": "Elbow bent", "right": "Elbow straight" }
+    },
+    {
+      "id": "shrugging",
+      "title": "Shoulder lifting to the ear",
+      "text": "If your shoulder lifts towards your ear, your neck muscles take over.",
+      "fix": "Relax your shoulder down, then lift your arm only as high as it stays down.",
+      "view": "From behind",
+      "labels": { "wrong": "Shoulder lifted", "right": "Shoulder relaxed" }
+    }
+  ],
+  "finish": {
+    "title": "You are ready",
+    "text": "Stop if you feel sharp pain or dizziness."
+  },
+  "questions": []
+}

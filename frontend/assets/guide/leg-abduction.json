@@ -1,0 +1,69 @@
+{
+  "exercise": "leg-abduction",
+  "title": "Leg Abduction",
+  "approval": { "status": "awaiting" },
+  "steps": [
+    {
+      "id": "position",
+      "title": "Get into position",
+      "text": "Stand tall with your feet together. Rest one hand on a steady chair beside you.",
+      "view": "Front view",
+      "labels": { "chair": "Steady chair" }
+    },
+    {
+      "id": "shift",
+      "title": "Stand on one leg",
+      "text": "Move your weight onto the leg nearest the chair. Tighten your tummy and keep your hips level.",
+      "feel": "side of the hip you stand on",
+      "view": "Front view",
+      "labels": { "hips": "Hips level" }
+    },
+    {
+      "id": "out",
+      "title": "Move your leg out",
+      "text": "Breathe out and move your other leg slowly out to the side. Keep it straight, with your toes facing forward.",
+      "feel": "side of both hips",
+      "view": "Front view",
+      "labels": { "knee": "Leg straight", "toes": "Toes forward" }
+    },
+    {
+      "id": "back",
+      "title": "Bring it back slowly",
+      "text": "Breathe in and bring your leg back slowly. Stay tall and do not let it swing.",
+      "feel": "side of both hips",
+      "view": "From behind",
+      "labels": { "hip": "Side of hip" }
+    }
+  ],
+  "mistakes": [
+    {
+      "id": "leaning-over",
+      "title": "Leaning over",
+      "text": "If your body leans, your hip muscles do less of the work.",
+      "fix": "Stay upright and make the movement smaller. A small movement is enough.",
+      "view": "Front view",
+      "labels": { "wrong": "Body leaning", "right": "Body upright" }
+    },
+    {
+      "id": "knee-bent",
+      "title": "Knee bending",
+      "text": "If the moving leg bends, the side of your hip works less.",
+      "fix": "Keep the moving leg straight.",
+      "view": "Front view",
+      "labels": { "wrong": "Knee bent", "right": "Leg straight" }
+    },
+    {
+      "id": "toes-out",
+      "title": "Toes turning out",
+      "text": "If your leg turns outwards, other muscles take over from the side of your hip.",
+      "fix": "Keep the toes of the moving leg pointing forward.",
+      "view": "Front view",
+      "labels": { "wrong": "Toes turned out", "right": "Toes forward" }
+    }
+  ],
+  "finish": {
+    "title": "You are ready",
+    "text": "Do the same number with each leg, unless your physiotherapist says otherwise. Move the chair to your other side when you change legs. Stop if you feel sharp pain or dizziness, or if you lose your balance."
+  },
+  "questions": []
+}

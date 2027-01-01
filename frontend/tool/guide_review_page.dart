@@ -10,6 +10,16 @@ import 'dart:io';
 
 import 'package:physioai/features/guide/guide_text.dart';
 
+/// Every guide whose words are written. The app offers only [guideExercises]:
+/// an exercise joins those once its figure can show the movement.
+const writtenGuides = [
+  ...guideExercises,
+  'squats',
+  'leg-lunge',
+  'arm-abduction',
+  'leg-abduction',
+];
+
 File textFile(String exercise) => File('assets/guide/$exercise.json');
 File reviewFile(String exercise) => File('../docs/guide-review/$exercise.html');
 
@@ -18,7 +28,7 @@ GuideText readText(String exercise) => GuideText.fromJson(
 );
 
 void main() {
-  for (final exercise in guideExercises) {
+  for (final exercise in writtenGuides) {
     final page = reviewFile(exercise);
     page.parent.createSync(recursive: true);
     page.writeAsStringSync(reviewPage(readText(exercise)));

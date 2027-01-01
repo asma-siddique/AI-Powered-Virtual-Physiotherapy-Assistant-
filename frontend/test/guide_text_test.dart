@@ -11,7 +11,7 @@ import '../tool/guide_review_page.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final exercise in guideExercises) {
+  for (final exercise in writtenGuides) {
     group(exercise, () {
       late GuideText text;
       late List<GuidePart> parts;
@@ -77,9 +77,17 @@ void main() {
     });
   }
 
-  test('push-ups wait for a physiotherapist', () {
+  test('every guide waits for a physiotherapist', () {
     // Change this only together with a real approval in the text file.
-    expect(readText('push-ups').approval.approved, isFalse);
+    for (final exercise in writtenGuides) {
+      expect(readText(exercise).approval.approved, isFalse, reason: exercise);
+    }
+  });
+
+  test('a guide without a figure is not offered to patients', () {
+    // The other four join when their movements are built, one at a time.
+    expect(guideExercises, ['push-ups']);
+    expect(writtenGuides.toSet(), hasLength(writtenGuides.length));
   });
 
   test('is read aloud with its hint', () {
