@@ -1479,6 +1479,7 @@ Future<FakeAuthRepository> pumpApp(
   FakeVoiceCoach? voice,
   VoiceMuteStore? muteStore,
   SessionTipsStore? tipsStore,
+  SessionTipsStore? guideStore,
   FakeNotificationPreferencesRepository? preferences,
   FakeChatRepository? chat,
   FakeFeedbackRepository? feedback,
@@ -1548,6 +1549,9 @@ Future<FakeAuthRepository> pumpApp(
         // first-session tips and goes straight to the camera check.
         sessionTipsStoreProvider.overrideWithValue(
           tipsStore ?? InMemorySessionTipsStore(everyoneHasSeen: true),
+        ),
+        guideSeenStoreProvider.overrideWithValue(
+          guideStore ?? InMemorySessionTipsStore(everyoneHasSeen: true),
         ),
         notificationPreferencesRepositoryProvider.overrideWithValue(
           preferences ?? FakeNotificationPreferencesRepository(),

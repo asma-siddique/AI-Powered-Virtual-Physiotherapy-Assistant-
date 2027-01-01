@@ -238,6 +238,19 @@ void main() {
     expect(voice.said.last, 'stop');
   });
 
+  testWidgets('skipped while reading, it is quiet before the session starts', (
+    tester,
+  ) async {
+    final voice = await open(tester);
+    await tap(tester, 'guide-read');
+    voice.said.clear();
+    await tap(tester, 'guide-leave');
+    expect(voice.said, ['stop']);
+    // Nothing more once it is removed, or it would cut the coach off.
+    await tester.pumpWidget(const SizedBox());
+    expect(voice.said, ['stop']);
+  });
+
   testWidgets('no Read aloud where the device cannot speak', (tester) async {
     await open(tester, speaks: false);
     expect(find.byKey(const Key('guide-read')), findsNothing);

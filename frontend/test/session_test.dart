@@ -141,6 +141,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
   bool withCamera = true,
   VoiceMuteStore? muteStore,
   SessionTipsStore? tipsStore,
+  SessionTipsStore? guideStore,
   Size size = const Size(1400, 1100),
 }) async {
   final fakeCamera = camera ?? FakeCamera();
@@ -162,6 +163,7 @@ Future<({FakeCamera camera, FakePatientRepository patient})> openSession(
     camera: withCamera ? fakeCamera : null,
     muteStore: muteStore,
     tipsStore: tipsStore,
+    guideStore: guideStore,
     size: size,
   );
   // The sidebar on a wide screen, the bottom bar on a phone.

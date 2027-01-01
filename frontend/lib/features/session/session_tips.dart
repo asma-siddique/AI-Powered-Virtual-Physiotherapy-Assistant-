@@ -10,6 +10,10 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ui_components.dart';
 import '../../core/widgets/back_to.dart';
 import '../auth/auth_controller.dart';
+import '../guide/guide_screen.dart';
+import '../guide/guide_text.dart';
+import '../patient/patient_repository.dart';
+import 'precheck.dart';
 import 'session_screen.dart';
 
 /// Remembers which patients have seen the first-session tips on this device,
@@ -27,12 +31,18 @@ abstract class SessionTipsStore {
 /// device is asked at most once a visit, and a choice that could not be
 /// stored still holds until the app is closed.
 class SecureSessionTipsStore implements SessionTipsStore {
-  SecureSessionTipsStore([this._storage = const FlutterSecureStorage()]);
+  SecureSessionTipsStore([
+    this._storage = const FlutterSecureStorage(),
+    this._what = 'session_tips_seen',
+  ]);
 
   final FlutterSecureStorage _storage;
+
+  /// What was seen, as the device's storage names it.
+  final String _what;
   final _known = <String, bool>{};
 
-  static String _key(String userId) => 'physioai.session_tips_seen.$userId';
+  String _key(String userId) => 'physioai.$_what.$userId';
 
   @override
   FutureOr<bool> seen(String userId) => _known[userId] ?? _read(userId);
@@ -76,6 +86,12 @@ class InMemorySessionTipsStore implements SessionTipsStore {
 
 final sessionTipsStoreProvider = Provider<SessionTipsStore>(
   (ref) => SecureSessionTipsStore(),
+);
+
+/// Remembers in the same way which exercise guides have been watched or
+/// skipped before a session: one entry for each patient and exercise.
+final guideSeenStoreProvider = Provider<SessionTipsStore>(
+  (ref) => SecureSessionTipsStore(const FlutterSecureStorage(), 'guide_seen'),
 );
 
 /// One tip: a picture, a heading and what to do.
@@ -353,9 +369,11 @@ class _Dots extends StatelessWidget {
   }
 }
 
-/// Opens a session: the first time a patient does so on this device they
-/// see the tips first, and the camera does not start until they have read
-/// or skipped them. Every later time they go straight to the camera check.
+/// Opens a session. Before a patient's first session of an exercise on this
+/// device they see how it is done, where there is a guide for it, and before
+/// their very first session the tips. The camera does not start until they
+/// have watched, read or skipped them. Every later time they go straight to
+/// the camera check.
 class SessionEntry extends ConsumerStatefulWidget {
   const SessionEntry({super.key, required this.itemId});
 
@@ -366,27 +384,79 @@ class SessionEntry extends ConsumerStatefulWidget {
 }
 
 class _SessionEntryState extends ConsumerState<SessionEntry> {
-  /// Null while it is being looked up.
-  bool? _showTips;
+  /// False until it is known what this patient has already seen.
+  bool _ready = false;
+  bool _showTips = false;
+
+  /// The exercise whose guide is still to be shown, by its short name.
+  String? _guide;
   String? _userId;
+
+  /// Which exercise this is. Held while the guide and the tips are shown, so
+  /// the camera check need not ask the server again.
+  late final ProviderSubscription<AsyncValue<PrecheckRequirements>> _hold;
 
   @override
   void initState() {
     super.initState();
     _userId = ref.read(currentUserProvider)?.account.id;
+    _hold = ref.listenManual(
+      precheckRequirementsProvider(widget.itemId),
+      (_, _) {},
+    );
     final userId = _userId;
     if (userId == null) {
-      _showTips = false;
-      return;
-    }
-    final seen = ref.read(sessionTipsStoreProvider).seen(userId);
-    if (seen is bool) {
-      _showTips = !seen;
+      _ready = true;
     } else {
-      seen.then((seen) {
-        if (mounted) setState(() => _showTips = !seen);
-      });
+      _look(userId);
     }
+  }
+
+  @override
+  void dispose() {
+    _hold.close();
+    super.dispose();
+  }
+
+  Future<void> _look(String userId) async {
+    final tipsSeen = await ref.read(sessionTipsStoreProvider).seen(userId);
+    if (!mounted) return;
+    final guide = await _unseenGuide(userId);
+    if (!mounted) return;
+    setState(() {
+      _showTips = !tipsSeen;
+      _guide = guide;
+      _ready = true;
+    });
+  }
+
+  Future<String?> _unseenGuide(String userId) async {
+    final guides = ref.read(guideSeenStoreProvider);
+    final String exercise;
+    try {
+      final requirements = await ref.read(
+        precheckRequirementsProvider(widget.itemId).future,
+      );
+      exercise = requirements.exercise.slug;
+    } catch (_) {
+      // The camera check says what is wrong and offers to try again. The
+      // guide waits for the next session.
+      return null;
+    }
+    if (!guideExercises.contains(exercise)) return null;
+    return await guides.seen(_guideKey(userId, exercise)) ? null : exercise;
+  }
+
+  static String _guideKey(String userId, String exercise) =>
+      '$userId.$exercise';
+
+  /// Watched or skipped: either way it does not open by itself again.
+  void _guideDone() {
+    ref
+        .read(guideSeenStoreProvider)
+        .markSeen(_guideKey(_userId!, _guide!))
+        .ignore();
+    setState(() => _guide = null);
   }
 
   void _done() {
@@ -395,18 +465,50 @@ class _SessionEntryState extends ConsumerState<SessionEntry> {
     setState(() => _showTips = false);
   }
 
+  void _toPlan() => context.go('/patient/plan');
+
   @override
   Widget build(BuildContext context) {
+    if (!_ready) {
+      return Scaffold(
+        backgroundColor: AppColors.navyDeep,
+        body: BackTo(
+          onBack: _toPlan,
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(color: Colors.white),
+                const SizedBox(height: 24),
+                TextButton(
+                  key: const Key('session-wait-leave'),
+                  onPressed: _toPlan,
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  child: const Text('Back to my plan'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    final guide = _guide;
+    if (guide != null) {
+      return GuideScreen(
+        exercise: guide,
+        onLeave: _guideDone,
+        leaveLabel: 'Skip guide',
+        onDone: _guideDone,
+        doneLabel: _showTips ? 'Continue' : 'Start camera check',
+        onBack: _toPlan,
+      );
+    }
     return switch (_showTips) {
       false => SessionScreen(itemId: widget.itemId),
-      null => const Scaffold(
-        backgroundColor: AppColors.background,
-        body: Center(child: CircularProgressIndicator()),
-      ),
       true => Scaffold(
         backgroundColor: AppColors.background,
         body: BackTo(
-          onBack: () => context.go('/patient/plan'),
+          onBack: _toPlan,
           child: SafeArea(
             child: Center(
               child: SingleChildScrollView(
@@ -420,7 +522,7 @@ class _SessionEntryState extends ConsumerState<SessionEntry> {
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
                           key: const Key('tips-leave'),
-                          onPressed: () => context.go('/patient/plan'),
+                          onPressed: _toPlan,
                           icon: const Icon(Icons.arrow_back_rounded, size: 18),
                           label: const Text('Back to my plan'),
                         ),

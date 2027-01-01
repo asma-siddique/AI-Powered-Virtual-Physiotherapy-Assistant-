@@ -1301,10 +1301,12 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 12),
-                                Text(
-                                  'Starting your camera…',
-                                  style: AppTheme.bodyLarge.copyWith(
-                                    color: Colors.white,
+                                Flexible(
+                                  child: Text(
+                                    'Starting your camera…',
+                                    style: AppTheme.bodyLarge.copyWith(
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                               ],

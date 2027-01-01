@@ -216,6 +216,14 @@ class _GuideState extends ConsumerState<_Guide> {
     _speaking = Timer(time, () => _speaking = null);
   }
 
+  /// Goes quiet before what comes next starts: a session has its own voice,
+  /// which must not be cut off when this screen is removed.
+  void _leave(VoidCallback then) {
+    _hush();
+    _reading = false;
+    then();
+  }
+
   void _toggleReading() {
     // Hushed while it still counts as reading, or it would talk on.
     _hush();
@@ -348,7 +356,7 @@ class _GuideState extends ConsumerState<_Guide> {
           _Button(
             key: const Key('guide-leave'),
             label: widget.screen.leaveLabel,
-            onPressed: widget.screen.onLeave,
+            onPressed: () => _leave(widget.screen.onLeave),
           ),
       ],
     ),
@@ -536,7 +544,7 @@ class _GuideState extends ConsumerState<_Guide> {
               key: const Key('guide-done'),
               label: widget.screen.doneLabel,
               main: true,
-              onPressed: widget.screen.onDone,
+              onPressed: () => _leave(widget.screen.onDone),
             ),
           ],
         )
