@@ -1,16 +1,21 @@
-// A bare screen with only the guide's 3D figure, for trying it by itself:
+// The exercise guide by itself, without signing in:
 //
 //   flutter run -d chrome -t tool/guide_test_screen.dart
 //
 // It is not part of the app: nothing in lib/ leads here.
 import 'package:flutter/material.dart';
-import 'package:physioai/features/guide/guide_figure.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:physioai/core/theme/app_theme.dart';
+import 'package:physioai/features/guide/guide_screen.dart';
 
 void main() => runApp(
-  const MaterialApp(
-    debugShowCheckedModeBanner: false,
-    title: 'Guide figure test',
-    home: GuideTestScreen(),
+  ProviderScope(
+    child: MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Guide test',
+      theme: buildAppTheme(),
+      home: const GuideTestScreen(),
+    ),
   ),
 );
 
@@ -22,40 +27,26 @@ class GuideTestScreen extends StatefulWidget {
 }
 
 class _GuideTestScreenState extends State<GuideTestScreen> {
-  final _clock = Stopwatch()..start();
-  bool _shown = true;
-  String _status = 'Loading the figure…';
+  String? _closed;
+
+  void _close(String how) => setState(() => _closed = how);
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: guideBackground,
-    body: SafeArea(
-      child: Column(
-        children: [
-          Expanded(
-            child: _shown
-                ? GuideFigure(
-                    exercise: 'push-ups',
-                    onReady: () => setState(
-                      () =>
-                          _status = 'Ready in ${_clock.elapsedMilliseconds} ms',
-                    ),
-                    onFailed: (reason) =>
-                        setState(() => _status = 'No figure: $reason'),
-                  )
-                : const SizedBox.expand(),
+  Widget build(BuildContext context) => _closed == null
+      ? GuideScreen(
+          exercise: 'push-ups',
+          onLeave: () => _close('Skipped'),
+          leaveLabel: 'Skip guide',
+          onDone: () => _close('Finished'),
+          doneLabel: 'Start camera check',
+          onBack: () => _close('Back'),
+        )
+      : Scaffold(
+          body: Center(
+            child: FilledButton(
+              onPressed: () => setState(() => _closed = null),
+              child: Text('$_closed. Open the guide again'),
+            ),
           ),
-          // Closing and opening again must work every time.
-          TextButton(
-            onPressed: () => setState(() {
-              _shown = !_shown;
-              _clock.reset();
-              _status = _shown ? 'Loading the figure…' : 'Closed';
-            }),
-            child: Text('$_status  ·  ${_shown ? 'Close' : 'Open'}'),
-          ),
-        ],
-      ),
-    ),
-  );
+        );
 }

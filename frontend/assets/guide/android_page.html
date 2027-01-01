@@ -17,11 +17,17 @@ canvas { touch-action: none !important }
 <script>
 // GuideHost is the app's side, in GuideFigureView.kt.
 import('./figure.js')
-  .then(figure => figure.createFigure(document.getElementById('figure'), {
-    exercise: GuideHost.exercise(),
-    onReady: () => GuideHost.ready(),
-    onFailed: reason => GuideHost.failed(reason),
-  }))
+  .then(({ createFigure }) => {
+    // The app calls guideFigure.show and .play once this is set.
+    window.guideFigure = createFigure(document.getElementById('figure'), {
+      exercise: GuideHost.exercise(),
+      scene: JSON.parse(GuideHost.scene()),
+      onReady: moving => GuideHost.ready(moving),
+      onRound: id => GuideHost.round(id),
+      onFailed: reason => GuideHost.failed(reason),
+    });
+    if (GuideHost.paused()) guideFigure.play(false);
+  })
   .catch(error => GuideHost.failed(String(error)));
 </script>
 </body>

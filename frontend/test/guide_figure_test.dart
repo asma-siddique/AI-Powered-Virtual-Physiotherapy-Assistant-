@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:physioai/features/guide/guide_figure.dart';
 import 'package:physioai/features/guide/guide_figure_android.dart';
+import 'package:physioai/features/guide/guide_text.dart';
 
 /// The figure itself is drawn in a browser, which these tests do not have.
 /// They check what would silently break it: missing files, misspelt names
@@ -54,10 +55,51 @@ void main() {
       for (final limb in limbs) ...['${limb}L', '${limb}R'],
     }, (header['bones'] as List).toSet());
 
-    final working = RegExp(r'working: t => \(\{(.*)\}\)').firstMatch(code)![1]!;
-    final muscles = RegExp(r'(\w+): ').allMatches(working).map((m) => m[1]);
-    expect(muscles, isNotEmpty);
+    final glowing = RegExp(
+      r'(?:working|hurting): t => (.*?)\}\)',
+    ).allMatches(code);
+    final muscles = glowing
+        .expand((m) => RegExp(r'(\w+): ').allMatches(m[1]!))
+        .map((m) => m[1])
+        .toSet();
+    expect(muscles, hasLength(greaterThan(4)));
     expect(header['muscles'], containsAll(muscles));
+  });
+
+  test('the push-up has a scene for every part of its text, and a place '
+      'for every word', () async {
+    final text = GuideText.fromJson(
+      jsonDecode(await source('push-ups.json')) as Map<String, dynamic>,
+    );
+    final code = await source('push_ups.js');
+    final points = code.substring(
+      code.indexOf('points: {'),
+      code.indexOf('Two marks drawn'),
+    );
+    final scenes = {
+      for (final m in RegExp(
+        r"^    '([\w-]+)': \{\n(.*?)^    \},",
+        multiLine: true,
+        dotAll: true,
+      ).allMatches(code))
+        m[1]!: m[2]!,
+    };
+    final parts = <GuidePart>[...text.steps, ...text.mistakes];
+    expect(scenes.keys, [for (final part in parts) part.id]);
+    for (final part in parts) {
+      final labels = RegExp(
+        r"(\w+): \{ to: '(\w+)'",
+      ).allMatches(scenes[part.id]!);
+      expect(
+        labels.map((m) => m[1]).toSet(),
+        part.labels.keys.toSet(),
+        reason: part.id,
+      );
+      for (final label in labels) {
+        expect(points, contains('${label[2]}: '), reason: part.id);
+      }
+      expect(scenes[part.id]!.contains('hurting'), part is GuideMistake);
+    }
   });
 
   test('the screen behind the figure has its exact colour', () async {
@@ -72,7 +114,9 @@ void main() {
       MaterialApp(
         home: GuideFigure(
           exercise: 'push-ups',
-          onReady: () => fail('nothing was drawn'),
+          scene: const GuideScene('line'),
+          onReady: (_) => fail('nothing was drawn'),
+          onRound: (_) => fail('nothing was drawn'),
           onFailed: reasons.add,
         ),
       ),
@@ -85,6 +129,29 @@ void main() {
     late List<MethodCall> toPhone;
     late List<String> told;
     late int viewId;
+
+    Future<void> show(
+      WidgetTester tester, {
+      GuideScene scene = const GuideScene('line', {'tummy': 'Tummy tight'}),
+      bool playing = true,
+    }) async {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: AndroidGuideFigure(
+            figure: GuideFigure(
+              exercise: 'push-ups',
+              scene: scene,
+              playing: playing,
+              onReady: (moving) => told.add('ready $moving'),
+              onRound: (id) => told.add('round $id'),
+              onFailed: told.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
 
     Future<void> open(WidgetTester tester) async {
       toPhone = [];
@@ -111,17 +178,7 @@ void main() {
           null,
         ),
       );
-      await tester.pumpWidget(
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: AndroidGuideFigure(
-            exercise: 'push-ups',
-            onReady: () => told.add('ready'),
-            onFailed: told.add,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
+      await show(tester);
     }
 
     /// What GuideFigureView.kt sends.
@@ -140,10 +197,27 @@ void main() {
     ) async {
       await open(tester);
       expect(toPhone.single.method, 'start');
-      expect(toPhone.single.arguments, {'exercise': 'push-ups'});
+      expect(toPhone.single.arguments, {
+        'exercise': 'push-ups',
+        'scene': '{"id":"line","labels":{"tummy":"Tummy tight"}}',
+      });
       expect(told, isEmpty);
-      await fromPhone(tester, 'ready');
-      expect(told, ['ready']);
+      await fromPhone(tester, 'ready', true);
+      await fromPhone(tester, 'round', 'line');
+      expect(told, ['ready true', 'round line']);
+    });
+
+    testWidgets('tells the phone only what changed', (tester) async {
+      await open(tester);
+      toPhone.clear();
+      await show(tester);
+      expect(toPhone, isEmpty);
+      await show(tester, playing: false);
+      await show(tester, playing: false, scene: const GuideScene('push'));
+      expect(
+        [for (final call in toPhone) (call.method, call.arguments)],
+        [('play', false), ('show', '{"id":"push","labels":{}}')],
+      );
     });
 
     testWidgets('passes on why it could not be drawn', (tester) async {
@@ -155,7 +229,7 @@ void main() {
     testWidgets('says nothing once it is closed', (tester) async {
       await open(tester);
       await tester.pumpWidget(const SizedBox());
-      await fromPhone(tester, 'ready');
+      await fromPhone(tester, 'ready', true);
       expect(told, isEmpty);
     });
   });

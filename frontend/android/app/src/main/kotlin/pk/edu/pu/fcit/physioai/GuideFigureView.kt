@@ -27,6 +27,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.zip.GZIPInputStream
+import org.json.JSONObject
 
 /**
  * The 3D figure of the exercise guides on Android. It is drawn by the very
@@ -68,6 +69,11 @@ private class GuideFigureView(
     private var web: WebView? = null
     private var closed = false
 
+    // What to show, as JSON for the page, and whether to hold still. Kept
+    // here as well, because they may change before the page has loaded.
+    @Volatile private var scene = "{}"
+    @Volatile private var paused = false
+
     init {
         channel.setMethodCallHandler(this)
     }
@@ -75,17 +81,34 @@ private class GuideFigureView(
     override fun getView(): View = frame
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method != "start") {
-            result.notImplemented()
-            return
+        when (call.method) {
+            "start" -> {
+                scene = call.argument<String>("scene").orEmpty()
+                result.success(null)
+                try {
+                    start(call.argument<String>("exercise").orEmpty())
+                } catch (error: Exception) {
+                    // A phone without a web view, or while it is being updated.
+                    fail("no web view: ${error.message}")
+                }
+            }
+            "show" -> {
+                scene = call.arguments as String
+                tell("show(JSON.parse(${JSONObject.quote(scene)}))")
+                result.success(null)
+            }
+            "play" -> {
+                paused = call.arguments != true
+                tell("play(${!paused})")
+                result.success(null)
+            }
+            else -> result.notImplemented()
         }
-        result.success(null)
-        try {
-            start(call.argument<String>("exercise").orEmpty())
-        } catch (error: Exception) {
-            // A phone without a web view, or while it is being updated.
-            fail("no web view: ${error.message}")
-        }
+    }
+
+    /** Before the page is ready this does nothing: it asks for both itself. */
+    private fun tell(what: String) {
+        web?.evaluateJavascript("window.guideFigure && window.guideFigure.$what", null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -139,13 +162,24 @@ private class GuideFigureView(
         fun exercise(): String = exercise
 
         @JavascriptInterface
-        fun ready() {
-            main.post { if (!closed && web != null) channel.invokeMethod("ready", null) }
-        }
+        fun scene(): String = this@GuideFigureView.scene
+
+        @JavascriptInterface
+        fun paused(): Boolean = this@GuideFigureView.paused
+
+        @JavascriptInterface
+        fun ready(moving: Boolean) = say("ready", moving)
+
+        @JavascriptInterface
+        fun round(id: String) = say("round", id)
 
         @JavascriptInterface
         fun failed(reason: String) {
             main.post { fail(reason) }
+        }
+
+        private fun say(what: String, value: Any) {
+            main.post { if (!closed && web != null) channel.invokeMethod(what, value) }
         }
     }
 
